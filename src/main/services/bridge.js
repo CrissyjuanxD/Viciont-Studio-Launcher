@@ -91,7 +91,10 @@ class Bridge extends EventEmitter {
       const job = s.job;
       s.job = null;
       s.state = 'idle';
-      const r = await this.instances.hotApply(job);
+      const r = await this.instances.hotApply(job).catch((e) => {
+        this.emit('failed', { id: s.id, error: e.message });
+        throw e;
+      });
       this.emit('applied', { id: s.id, ...r });
       return send(res, 200, { ok: true, ...r });
     }
@@ -128,7 +131,9 @@ class Bridge extends EventEmitter {
       if (s.ctrl !== ctrl) return;
       s.state = e.name === 'AbortError' ? 'idle' : 'failed';
       s.error = e.message;
-      if (e.name !== 'AbortError') this.log.warn(`No se pudieron preparar los assets de ${s.id}:`, e.message);
+      if (e.name === 'AbortError') return;
+      this.log.warn(`No se pudieron preparar los assets de ${s.id}:`, e.message);
+      this.emit('failed', { id: s.id, error: e.message });
     }).finally(() => {
       clearInterval(watch);
       progress.stop();

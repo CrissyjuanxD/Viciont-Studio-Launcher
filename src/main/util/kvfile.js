@@ -1,5 +1,8 @@
 'use strict';
 
+const { mergePackList } = require('./playercfg');
+
+const PACK_LISTS = new Set(['resourcePacks', 'incompatibleResourcePacks']);
 const LINE_RE = /^([^:=]+)([:=])(.*)$/;
 
 const PERSONAL_RE = /^(key_|soundCategory_)/;
@@ -51,8 +54,9 @@ function merge3(playerText, baseText, newText) {
   for (const e of N.entries) {
     if (e.key == null) continue;
     if (B) {
-      if (get(B, e.key) === e.value) continue;
-      set(P, e.key, e.value, e.sep);
+      const was = get(B, e.key);
+      if (was === e.value) continue;
+      set(P, e.key, PACK_LISTS.has(e.key) && P.index.has(e.key) ? mergePackList(get(P, e.key), was, e.value) : e.value, e.sep);
     } else if (!P.index.has(e.key)) {
       set(P, e.key, e.value, e.sep);
     }

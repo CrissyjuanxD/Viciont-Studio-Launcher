@@ -128,7 +128,7 @@ export function render(root, route, app) {
           </div>
           ${inst.summary ? `<p class="inst__summary">${esc(inst.summary)}</p>` : ''}
           ${inst.description ? `<div class="inst__desc rich" id="inst-desc">${richText(inst.description)}</div><button class="inst__more" type="button" id="inst-more">Leer más</button>` : ''}
-          ${inst.workspace?.behind ? `<p class="inst__warn">${icon('alert')}Otro administrador publicó una versión más nueva. Tráela desde Administración antes de seguir cambiando cosas.</p>` : ''}
+          ${inst.workspace?.behind ? `<p class="inst__warn">${icon('alert')}${esc(inst.updatedBy || 'Otro administrador')} publicó una versión más nueva. Tráela desde Administración antes de seguir cambiando cosas.</p>` : ''}
           ${inst.workspace && !inst.workspace.behind ? `<p class="inst__note">${icon('refresh')}Esta es tu carpeta de trabajo: lo que cambies aquí (mods, configs, options.txt…) es lo que se publica desde Administración.</p>` : ''}
           ${inst.interrupted ? `<p class="inst__warn">${icon('alert')}La descarga anterior no terminó. Pulsa el botón para continuar donde se quedó.</p>` : ''}
           ${!inst.available && inst.installed ? `<p class="inst__warn">${icon('alert')}${state.instancesMeta.error ? 'No se pudo comprobar el acceso a esta instancia. Revisa tu conexión o vuelve a iniciar sesión.' : 'Esta cuenta no tiene acceso a la instancia, o Viciont Studios la ha retirado.'} Puedes seguir jugando la versión instalada.</p>` : ''}
@@ -230,7 +230,7 @@ function openMenu(anchor, inst, app) {
     items.push({ label: 'Opciones de la instancia', icon: 'gear', onClick: () => optionsModal(inst) });
     if (inst.status === 'running') items.push({ label: 'Ver registro del juego', icon: 'terminal', onClick: () => logModal(inst) });
     if (inst.available && !inst.workspace && inst.status !== 'running' && inst.status !== 'installing') {
-      items.push({ label: 'Reparar (verificar archivos)', icon: 'wrench', onClick: () => call('instances:repair', inst.id).catch(toastError) });
+      items.push({ label: 'Reparar (verificar archivos)', icon: 'wrench', onClick: () => repair(inst) });
     }
     items.push('-');
     items.push({ label: 'Desinstalar', icon: 'trash', danger: true, disabled: inst.status === 'running', onClick: () => uninstall(inst, app) });
@@ -238,6 +238,17 @@ function openMenu(anchor, inst, app) {
     items.push({ label: 'Ir al inicio', icon: 'home', onClick: () => app.go({ name: 'home' }) });
   }
   menu(anchor, items);
+}
+
+async function repair(inst) {
+  const r = await confirm({
+    title: `¿Reparar ${inst.name}?`,
+    text: 'Se comprueban todos los archivos y se vuelven a descargar los que falten o estén dañados. Tus ajustes y mundos se quedan como están.',
+    ok: 'Reparar', icon: 'wrench',
+    extra: '<label class="check"><input type="checkbox" name="reset"> Restablecer también los ajustes de mods y shaders</label>',
+  });
+  if (!r || !r.value) return;
+  call('instances:repair', inst.id, { reset: Boolean(r.inputs.reset) }).catch(toastError);
 }
 
 async function uninstall(inst, app) {

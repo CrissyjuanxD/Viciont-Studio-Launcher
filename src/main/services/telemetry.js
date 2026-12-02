@@ -88,7 +88,7 @@ class Telemetry {
     return e;
   }
 
-  trackCrash(info, text) {
+  trackCrash(info, text, type = 'game.crash') {
     let name = null;
     if (text) {
       try {
@@ -97,7 +97,7 @@ class Telemetry {
         fs.writeFileSync(path.join(CRASH_DIR, name), cleanText(text, CRASH_MAX));
       } catch { name = null; }
     }
-    const e = this.track('game.crash', info);
+    const e = this.track(type, info);
     if (e && name) e.crash = name;
     else if (name) fsp.rm(path.join(CRASH_DIR, name), { force: true }).catch(() => {});
   }

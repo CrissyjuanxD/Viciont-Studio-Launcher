@@ -34,6 +34,7 @@ const ACCESS_API = 12;
 const PLAYERS_API = 13;
 const RP_API = 15;
 const PACKS_API = 16;
+const REMOTE_API = 17;
 const MAX_SERVER_PACKS = 8;
 const ACCESS_KEYS = ['allow', 'deny', 'discord'];
 const ACCESS_RULES = { allow: ['add', 'remove'], discord: ['add', 'remove'], deny: ['remove', 'add'] };
@@ -69,6 +70,7 @@ const isCslPath = (rel) => /^mods\/[^/]*customskinloader[^/]*\.jar$/i.test(rel);
 const topOf = (rel) => String(rel).split('/')[0];
 const NO_EDIT = 'No tienes el permiso «Editar y publicar»: puedes ver esta instancia, pero no cambiarla. Pídeselo a quien administra el panel web de Viciont Studios.';
 const NO_CREATE = 'No tienes el permiso «Crear instancias». Pídeselo a quien administra el panel web de Viciont Studios.';
+const NO_SYNC = 'Para cambiar los archivos de esta instancia necesitas el permiso «Sincronizar con su carpeta». Pídeselo a quien administra el panel web de Viciont Studios.';
 const NO_VIEW = 'No tienes el permiso «Ver jugadores». Pídeselo a quien administra el panel web de Viciont Studios.';
 const NO_ADD = 'No tienes el permiso «Añadir jugadores». Pídeselo a quien administra el panel web de Viciont Studios.';
 const NO_REMOVE = 'No tienes el permiso «Retirar o eliminar jugadores». Pídeselo a quien administra el panel web de Viciont Studios.';
@@ -192,6 +194,8 @@ class Admin extends EventEmitter {
     this.tasks = new Map();
     this.grants = new Map();
     this.pub = new Map();
+    this.manifests = new Map();
+    this.pubSyncs = new Map();
     this.metaLocks = new Map();
     this.apiOk = 0;
   }
@@ -288,7 +292,9 @@ class Admin extends EventEmitter {
     const st = await this.instances.readState(id);
     if (!st?.workspace) return false;
     const { workspace, ...rest } = st;
-    await this.instances.writeState(id, { ...rest, installedVersion: workspace.baseVersion });
+    const files = Object.fromEntries(Object.entries(rest.files || {}).filter(([, r]) => r.managedBy === 'launcher'));
+    for (const [rel, b] of Object.entries(workspace.base || {})) files[rel] = { sha1: String(b.sha1).toLowerCase(), size: b.size || 0, mtime: 0, policy: b.policy || 'always', loc: 'g' };
+    await this.instances.writeState(id, { ...rest, files, installedVersion: workspace.baseVersion });
     this.instances.emitChange(id);
     return true;
   }
@@ -430,6 +436,9 @@ class Admin extends EventEmitter {
     const r = await this.call(`/v1/admin/instances/${id}`, { ok: [404] });
     const inst = r?.instance?.version ? r.instance : null;
     this.pub.set(id, inst);
+    this.pubSyncs.set(id, r?.sync || null);
+    if (inst && Array.isArray(r.manifest?.files)) this.manifests.set(id, { version: inst.version, files: r.manifest.files });
+    else this.manifests.delete(id);
     return inst ? r : null;
   }
 
@@ -579,9 +588,11 @@ class Admin extends EventEmitter {
   async open(id) {
     if (!ID_RE.test(id)) throw err('Identificador no válido', 'EBADID');
     const local = await this.readDraft(id);
-    let wsP = this.wsStatus(id).catch((e) => ({ synced: false, error: e.message }));
+    const status = () => this.wsStatus(id).catch((e) => ({ synced: false, error: e.message }));
+    let wsP = (await this.instances.readState(id))?.workspace ? status() : null;
     let pub = null;
     try { pub = await this.fetchPublished(id); } catch (e) { if (!local) throw e; }
+    wsP ??= status();
     const inst = pub?.instance || null;
     if (!local && !inst) throw err('No se encontró la instancia.', 'ENOTFOUND');
     const d = local
@@ -594,10 +605,10 @@ class Admin extends EventEmitter {
     if (pub?.sync?.revokedAt) {
       await wsP;
       await this.applySyncs([pub.sync]).catch(() => []);
-      wsP = this.wsStatus(id).catch((e) => ({ synced: false, error: e.message }));
+      wsP = status();
     }
     const v = await this.view(id, d, inst, { ws: wsP.then((w) => this.withRemote(id, w)) });
-    const publishedFiles = v.workspace?.synced ? null : (pub?.manifest?.files || []).map((f) => ({
+    const publishedFiles = v.workspace?.synced || v.workspace?.remote ? null : (pub?.manifest?.files || []).map((f) => ({
       path: f.path, size: f.size || 0, policy: f.policy || 'always', source: f.source === 'modrinth' ? 'modrinth' : 'local',
       title: f.title || null, icon: f.icon || null, versionName: f.versionName || null,
     }));
@@ -702,6 +713,165 @@ class Admin extends EventEmitter {
     return { st, dir: this.instances.gameDir(id) };
   }
 
+  async ctx(id) {
+    const st = await this.instances.readState(id);
+    if (st?.workspace) {
+      const ws = st.workspace;
+      return { remote: false, st, ws, dir: this.instances.gameDir(id), scan: () => this.scanWs(id, st), save: () => this.saveWs(id, ws) };
+    }
+    const ws = await this.remoteWs(id);
+    return { remote: true, st, ws, dir: this.remoteDir(id), scan: async () => this.scanRemote(id, ws), save: () => this.saveRemote(id, ws) };
+  }
+
+  async editCtx(id) {
+    const c = await this.ctx(id);
+    const why = c.remote ? await this.remoteLock(id) : '';
+    if (why) throw err(why, 'ENOPERM');
+    return c;
+  }
+
+  remoteDir(id) {
+    if (!ID_RE.test(id)) throw err('Identificador no válido', 'EBADID');
+    return path.join(this.dirs().root, 'remote', id);
+  }
+
+  remoteFile(id, sha1) { return path.join(this.remoteDir(id), 'files', sha1); }
+
+  async readRemote(id) {
+    const r = await readJson(path.join(this.remoteDir(id), 'draft.json'));
+    return r && typeof r === 'object' ? r : null;
+  }
+
+  async dropRemoteDraft(id) { await rmrf(this.remoteDir(id)).catch(() => {}); }
+
+  async remoteLock(id) {
+    const sync = this.pubSyncs.get(id);
+    if (sync?.revokedAt) return `${sync.revokedBy || 'Viciont Studios'} revocó desde el panel tu sincronización de esta instancia: ya no puedes cambiar sus archivos.`;
+    if ((await this.serverVersion().catch(() => this.apiVer || 0)) < SYNC_API) return '';
+    const creator = String(this.pub.get(id)?.createdBy || '').toLowerCase() === String(this.current()?.nick || '').toLowerCase();
+    return sync || creator || this.can('sync') ? '' : NO_SYNC;
+  }
+
+  async remoteWs(id) {
+    let m = this.manifests.get(id);
+    if (!m || (this.pub.get(id)?.version || 0) > m.version) {
+      await this.fetchPublished(id);
+      m = this.manifests.get(id);
+    }
+    if (!m) throw err('Primero sincroniza esta instancia con tu PC.', 'ENOSYNC');
+    const base = Object.fromEntries(m.files.map((f) => [f.path, { ...f }]));
+    const saved = await this.readRemote(id);
+    const ws = {
+      remote: true, baseVersion: m.version, base, include: [], hash: {}, localKeys: {}, mergePick: {},
+      policies: keyMap(saved?.policies), known: keyMap(saved?.known), files: keyMap(saved?.files), removed: Array.isArray(saved?.removed) ? saved.removed : [],
+      seen: keyMap(saved?.seen), conflicts: Array.isArray(saved?.conflicts) ? saved.conflicts : [],
+    };
+    if (saved && saved.baseVersion !== m.version) {
+      const clash = new Set(ws.conflicts);
+      for (const [rel, sha] of Object.entries(ws.seen)) {
+        if ((base[rel]?.sha1 || null) !== sha && (ws.files[rel] ? ws.files[rel].sha1 !== base[rel]?.sha1 : ws.removed.includes(rel) && base[rel])) clash.add(rel);
+        ws.seen[rel] = base[rel]?.sha1 || null;
+      }
+      ws.conflicts = [...clash];
+      await this.saveRemote(id, ws);
+    }
+    return ws;
+  }
+
+  async saveRemote(id, ws) {
+    for (const [rel, f] of Object.entries(ws.files)) if (ws.base[rel]?.sha1 === f.sha1) delete ws.files[rel];
+    for (const [rel, p] of Object.entries(ws.policies)) if (p === (ws.base[rel]?.policy || defaultPolicy(rel)) || !(ws.base[rel] || ws.files[rel])) delete ws.policies[rel];
+    ws.removed = ws.removed.filter((rel) => ws.base[rel] && !ws.files[rel]);
+    for (const rel of Object.keys(ws.known)) if (!ws.files[rel]) delete ws.known[rel];
+    for (const rel of Object.keys(ws.seen)) if (!ws.files[rel] && !ws.removed.includes(rel)) delete ws.seen[rel];
+    for (const rel of [...Object.keys(ws.files), ...ws.removed]) if (!(rel in ws.seen)) ws.seen[rel] = ws.base[rel]?.sha1 || null;
+    ws.conflicts = ws.conflicts.filter((rel) => rel in ws.seen);
+    if (!Object.keys(ws.files).length && !ws.removed.length && !Object.keys(ws.policies).length) { await this.dropRemoteDraft(id); return; }
+    const { baseVersion, policies, known, files, removed, seen, conflicts } = ws;
+    await writeJsonAtomic(path.join(this.remoteDir(id), 'draft.json'), { baseVersion, policies, known, files, removed, seen, conflicts, updatedAt: Date.now() });
+    const used = new Set(Object.values(files).map((f) => f.sha1));
+    for (const n of await fsp.readdir(path.join(this.remoteDir(id), 'files')).catch(() => [])) if (!used.has(n)) await fsp.rm(this.remoteFile(id, n), { force: true }).catch(() => {});
+  }
+
+  scanRemote(id, ws) {
+    const files = new Map();
+    const gone = new Set(ws.removed);
+    const put = (rel, f, local) => files.set(rel, { path: rel, sha1: f.sha1, size: f.size || 0, abs: local ? this.remoteFile(id, f.sha1) : null });
+    for (const [rel, b] of Object.entries(ws.base)) {
+      if (isCslPath(rel) || (gone.has(rel) && !ws.files[rel])) continue;
+      const f = ws.files[rel];
+      put(rel, f || b, Boolean(f?.local));
+    }
+    for (const [rel, f] of Object.entries(ws.files)) if (!files.has(rel)) put(rel, f, Boolean(f.local));
+    ws.hash = Object.fromEntries([...files].map(([rel, f]) => [rel, { sha1: f.sha1, size: f.size }]));
+    return { files, candidates: [] };
+  }
+
+  remoteName(ws, rel) {
+    if (ws.base[rel] || ws.files[rel]) return rel;
+    const lower = rel.toLowerCase();
+    return [...Object.keys(ws.files), ...Object.keys(ws.base)].find((p) => p.toLowerCase() === lower) || rel;
+  }
+
+  remotePut(ws, rel, f) {
+    ws.removed = ws.removed.filter((p) => p !== rel);
+    ws.files[rel] = f;
+  }
+
+  remoteDrop(ws, rel) {
+    delete ws.files[rel];
+    if (ws.base[rel] && !ws.removed.includes(rel)) ws.removed.push(rel);
+  }
+
+  async addRemote(id, c, paths, base) {
+    const { ws } = c;
+    const list = [];
+    for (const p of paths) {
+      const s = await statOrNull(p);
+      const rel = normalizeRel(`${base ? `${base}/` : ''}${path.basename(p)}`);
+      if (!s || !rel) continue;
+      if (s.isDirectory()) for (const sub of await listFiles(p)) list.push([`${rel}/${sub}`, path.join(p, ...sub.split('/'))]);
+      else list.push([rel, p]);
+    }
+    const ok = list.map(([rel, abs]) => [normalizeRel(rel), abs])
+      .filter(([rel]) => rel && !IGNORE_FILE_RE.test(rel) && !isCslPath(rel) && !SKIP_TOP.has(topOf(rel).toLowerCase()))
+      .map(([rel, abs]) => [this.remoteName(ws, rel), abs]);
+    const merged = ok.find(([rel]) => ws.base[rel] && effPolicy(ws, rel) === 'merge');
+    if (merged) throw err(`«${merged[0]}» se fusiona ajuste por ajuste: para cambiarlo, sincroniza la instancia con tu PC.`, 'EMERGE');
+    if (!ok.length) return 0;
+    await ensureDir(path.join(this.remoteDir(id), 'files'));
+    await pool(ok, 6, async ([rel, abs]) => {
+      const sha1 = await hashFile(abs);
+      const dest = this.remoteFile(id, sha1);
+      if (!(await exists(dest))) await fsp.copyFile(abs, dest);
+      this.remotePut(ws, rel, { sha1, size: (await fsp.stat(dest)).size, local: true });
+      delete ws.known[rel];
+    });
+    return ok.length;
+  }
+
+  async applyRemote(id, r) {
+    const { st, dir } = await this.mustWs(id);
+    const ws = st.workspace;
+    for (const rel of r.removed || []) if (normalizeRel(rel)) await this.trash(dir, rel);
+    const items = [];
+    for (const [rel, f] of Object.entries(keyMap(r.files))) {
+      if (!normalizeRel(rel)) continue;
+      const dest = safeJoin(dir, rel);
+      const k = r.known?.[rel];
+      if (f.local) {
+        await ensureDir(path.dirname(dest));
+        await fsp.copyFile(this.remoteFile(id, f.sha1), dest);
+      } else if (k?.url) items.push({ url: k.url, dest, sha1: f.sha1, size: f.size, label: path.basename(rel), force: true });
+      if (k) ws.known[rel] = k;
+      this.includeTop(ws, topOf(rel));
+    }
+    if (items.length) await downloadAll(items, { concurrency: 4 });
+    for (const [rel, p] of Object.entries(keyMap(r.policies))) if (p !== inheritedPolicy(ws, rel)) ws.policies[rel] = p;
+    await this.saveWs(id, ws);
+    await this.dropRemoteDraft(id);
+  }
+
   async saveWs(id, ws, patch = {}) {
     const cur = (await this.instances.readState(id)) || {};
     await this.instances.writeState(id, { ...cur, ...patch, workspace: ws });
@@ -779,7 +949,7 @@ class Admin extends EventEmitter {
         if ((b.policy || 'always') !== pol) modified.add(rel);
         continue;
       }
-      if (pol === 'merge') {
+      if (pol === 'merge' && !ws.remote) {
         const baseText = await this.baseText(id, rel);
         if (baseText != null) {
           const s = sortMerge(ws, rel, kv.changedKeys(baseText, await fsp.readFile(f.abs, 'utf8').catch(() => '')));
@@ -802,7 +972,10 @@ class Admin extends EventEmitter {
   async quickWs(id) {
     try {
       const st = await this.instances.readState(id);
-      if (!st?.workspace) return { synced: false, changes: 0 };
+      if (!st?.workspace) {
+        const r = await this.readRemote(id);
+        return { synced: false, changes: r ? new Set([...Object.keys(keyMap(r.files)), ...(r.removed || []), ...Object.keys(keyMap(r.policies))]).size : 0 };
+      }
       const before = JSON.stringify(st.workspace);
       const scan = await this.scanWs(id, st);
       const diff = await this.diffWs(id, st.workspace, scan);
@@ -842,14 +1015,15 @@ class Admin extends EventEmitter {
 
   async wsStatus(id) {
     const st = await this.instances.readState(id);
-    if (!st?.workspace) return { synced: false, installed: Boolean(st?.installedVersion), installedVersion: st?.installedVersion || 0 };
-    const ws = st.workspace;
-    const dir = this.instances.gameDir(id);
+    const off = { synced: false, installed: Boolean(st?.installedVersion), installedVersion: st?.installedVersion || 0 };
+    if (!st?.workspace && (!this.pub.get(id)?.version || Array.isArray((await this.readDraft(id))?.files))) return off;
+    const c = await this.ctx(id);
+    const { ws, dir, remote } = c;
     const before = JSON.stringify(ws);
     const included = new Set((ws.include || []).map((x) => x.toLowerCase()));
-    const [scan, sizes] = await Promise.all([this.scanWs(id, st), this.candidateSizes(id, dir, included)]);
+    const [scan, sizes] = await Promise.all([c.scan(), remote ? new Map() : this.candidateSizes(id, dir, included)]);
     const diff = await this.diffWs(id, ws, scan);
-    if (JSON.stringify(ws) !== before) await this.saveWs(id, ws);
+    if (!remote && JSON.stringify(ws) !== before) await this.saveWs(id, ws);
     const infoOf = (rel, sha1) => {
       const b = ws.base?.[rel];
       const k = ws.known?.[rel];
@@ -888,8 +1062,7 @@ class Admin extends EventEmitter {
       candidates.push({ ...c, size: s.size, count: s.count });
     }
     return this.withRemote(id, {
-      synced: true,
-      dir,
+      ...(remote ? { ...off, remote: true, locked: await this.remoteLock(id), conflicts: ws.conflicts } : { synced: true, dir }),
       baseVersion: ws.baseVersion || 0,
       files,
       removed,
@@ -934,7 +1107,7 @@ class Admin extends EventEmitter {
       const register = (await this.serverVersion()) >= SYNC_API;
       if (register) await this.call(`/v1/admin/instances/${id}/sync`, { method: 'POST', json: {} });
       try {
-        await this.instances.install(id);
+        await this.instances.install(id, { reset: true });
       } catch (e) {
         if (register) await this.call(`/v1/admin/instances/${id}/sync`, { method: 'DELETE' }).catch(() => {});
         throw e;
@@ -956,6 +1129,8 @@ class Admin extends EventEmitter {
     });
     await this.fetchBaseCopies(id);
     if (Array.isArray(d.files)) await this.applyLegacy(id, d, inst);
+    const pending = await this.readRemote(id);
+    if (pending) await this.applyRemote(id, pending);
     this.log.info(`Instancia sincronizada con la carpeta local: ${id} (versión ${version})`);
     this.instances.emitChange(id);
     return this.wsStatus(id);
@@ -1020,9 +1195,14 @@ class Admin extends EventEmitter {
   }
 
   async addLocal(id, paths, targetDir = '') {
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    const c = await this.editCtx(id);
+    const { ws, dir } = c;
     const base = normalizeRel(targetDir) || '';
+    if (c.remote) {
+      const n = await this.addRemote(id, c, paths, base);
+      await c.save();
+      return { added: n, workspace: await this.wsStatus(id) };
+    }
     let added = 0;
     for (const p of paths) {
       const s = await statOrNull(p);
@@ -1046,10 +1226,10 @@ class Admin extends EventEmitter {
   }
 
   async addModrinth(id, { projectId, versionId, replace = null }) {
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    const c = await this.editCtx(id);
+    const { ws, dir } = c;
     const { d } = await this.metaDraft(id);
-    const scan = await this.scanWs(id, st);
+    const scan = await c.scan();
     const present = new Map();
     const unknown = [];
     for (const [rel, f] of scan.files) {
@@ -1094,7 +1274,8 @@ class Admin extends EventEmitter {
         sha1: v.file.sha1, size: v.file.size, source: 'modrinth', url: v.file.url, project: proj.id, versionId: v.id,
         title: proj.title, icon: proj.icon_url || null, versionName: v.number,
       };
-      items.push({ url: v.file.url, dest: safeJoin(dir, rel), sha1: v.file.sha1, size: v.file.size, label: v.file.filename, force: old === rel });
+      if (c.remote) this.remotePut(ws, rel, { sha1: v.file.sha1, size: v.file.size });
+      else items.push({ url: v.file.url, dest: safeJoin(dir, rel), sha1: v.file.sha1, size: v.file.size, label: v.file.filename, force: old === rel });
       this.includeTop(ws, topOf(rel));
       added.push({ title: proj.title, path: rel, versionName: v.number });
       if (type === 'mod' && depth < 3) {
@@ -1105,6 +1286,11 @@ class Admin extends EventEmitter {
       }
     };
     await add(projectId, versionId, 0);
+    if (c.remote) {
+      for (const rel of drop) this.remoteDrop(ws, rel);
+      await c.save();
+      return { added, workspace: await this.wsStatus(id) };
+    }
     const key = `ws:${id}`;
     const progress = this.startProgress(key, 'Descargando de Modrinth…');
     try { await downloadAll(items, { concurrency: 4, progress }); } finally { this.stopProgress(key); }
@@ -1134,9 +1320,10 @@ class Admin extends EventEmitter {
   }
 
   async modUpdates(id, { fresh = false } = {}) {
-    const st = await this.instances.readState(id);
-    const ws = st?.workspace;
-    if (!ws) return { files: {}, at: Date.now() };
+    const c = await this.ctx(id).catch(() => null);
+    if (!c) return { files: {}, at: Date.now() };
+    const { ws } = c;
+    if (c.remote) await c.scan();
     const { d } = await this.metaDraft(id);
     const mc = d.meta.mc;
     const list = [];
@@ -1184,10 +1371,11 @@ class Admin extends EventEmitter {
   }
 
   async modVersions(id, rel) {
-    const st = await this.instances.readState(id);
-    const h = st?.workspace?.hash?.[rel];
+    const c = await this.ctx(id);
+    const { ws } = c;
+    if (c.remote) await c.scan();
+    const h = ws.hash?.[rel];
     if (!h) throw err('Ese archivo ya no está en tu carpeta. Pulsa «Comprobar».', 'ENOENT');
-    const ws = st.workspace;
     const { d } = await this.metaDraft(id);
     const k = [ws.known?.[rel], ws.base?.[rel]].find((m) => m?.sha1 === h.sha1 && m.project) || null;
     const cur = (await this.identify([h.sha1])).get(h.sha1);
@@ -1212,14 +1400,30 @@ class Admin extends EventEmitter {
   }
 
   async removeFiles(id, paths) {
-    const { dir } = await this.mustWs(id);
-    for (const p of paths) await this.trash(dir, p);
+    const c = await this.editCtx(id);
+    if (c.remote) {
+      for (const p of paths) {
+        const rel = normalizeRel(String(p).replace(/\/+$/, ''));
+        const all = new Set([...Object.keys(c.ws.base), ...Object.keys(c.ws.files)]);
+        for (const x of all) if (rel && (x === rel || x.startsWith(`${rel}/`))) this.remoteDrop(c.ws, x);
+      }
+      await c.save();
+    } else for (const p of paths) await this.trash(c.dir, p);
     return { workspace: await this.wsStatus(id) };
   }
 
   async restoreFiles(id, paths) {
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    const c = await this.editCtx(id);
+    const { ws, dir } = c;
+    if (c.remote) {
+      for (const rel of paths) {
+        delete ws.files[rel];
+        delete ws.policies[rel];
+        ws.removed = ws.removed.filter((p) => p !== rel);
+      }
+      await c.save();
+      return { workspace: await this.wsStatus(id) };
+    }
     let token;
     const items = [];
     for (const rel of paths) {
@@ -1261,13 +1465,12 @@ class Admin extends EventEmitter {
   }
 
   async fileDiff(id, rel) {
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    const { ws, dir, remote } = await this.ctx(id);
     const clean = normalizeRel(rel);
     if (!clean) throw err('Ruta no válida');
     const b = ws.base?.[clean] || null;
-    const abs = safeJoin(dir, clean);
-    const s = await statOrNull(abs);
+    const abs = remote ? (ws.files[clean]?.local ? this.remoteFile(id, ws.files[clean].sha1) : null) : safeJoin(dir, clean);
+    const s = abs ? await statOrNull(abs) : null;
     const out = { path: clean, oldSize: b ? b.size || 0 : null, newSize: s?.isFile() ? s.size : null, policy: effPolicy(ws, clean), oldPolicy: b?.policy || null };
     if (BINARY_EXT.test(clean)) return { ...out, kind: 'binary' };
     if ((b?.size || 0) > DIFF_MAX || (s?.size || 0) > DIFF_MAX) return { ...out, kind: 'large' };
@@ -1279,7 +1482,7 @@ class Admin extends EventEmitter {
     if (b) {
       this.oldTexts ||= new Map();
       old = this.oldTexts.get(b.sha1) || null;
-      if (!old && effPolicy(ws, clean) === 'merge') {
+      if (!old && !remote && effPolicy(ws, clean) === 'merge') {
         const t = await this.baseText(id, clean);
         if (t != null) old = Buffer.from(t, 'utf8');
       }
@@ -1300,7 +1503,7 @@ class Admin extends EventEmitter {
       ...out,
       kind: 'text',
       oldText: b ? (old ? old.toString('utf8') : null) : '',
-      newText: cur ? cur.toString('utf8') : '',
+      newText: cur ? cur.toString('utf8') : remote && b && !ws.removed.includes(clean) && old ? old.toString('utf8') : '',
       oldError,
     };
   }
@@ -1327,20 +1530,28 @@ class Admin extends EventEmitter {
   }
 
   async setPolicy(id, rel, policy) {
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    const c = await this.editCtx(id);
+    const { ws, dir } = c;
     if (!['always', 'once', 'merge'].includes(policy)) throw err('Opción no válida');
     if (policy === 'merge') {
-      const text = await fsp.readFile(safeJoin(dir, rel), 'utf8').catch(() => null);
+      const text = c.remote ? await this.remoteText(id, ws, rel) : await fsp.readFile(safeJoin(dir, rel), 'utf8').catch(() => null);
       if (text == null || Buffer.byteLength(text) > 2 * 1024 * 1024 || !kv.looksLikeKv(text)) {
         throw err('Solo se pueden fusionar archivos de texto con ajustes "clave:valor" o "clave=valor", como options.txt.');
       }
     }
     ws.policies = ws.policies || {};
     if (policy === inheritedPolicy(ws, rel)) delete ws.policies[rel]; else ws.policies[rel] = policy;
-    await this.saveWs(id, ws);
-    if (policy === 'merge') await this.fetchBaseCopies(id);
+    await c.save();
+    if (policy === 'merge' && !c.remote) await this.fetchBaseCopies(id);
     return { workspace: await this.wsStatus(id) };
+  }
+
+  async remoteText(id, ws, rel) {
+    const f = ws.files[rel];
+    if (f) return f.local ? fsp.readFile(this.remoteFile(id, f.sha1), 'utf8').catch(() => null) : null;
+    const b = ws.base[rel];
+    if (!b || (b.size || 0) > DIFF_MAX || BINARY_EXT.test(rel)) return null;
+    return getBuffer(await this.publishedUrl(id, b), { timeout: 30000, retries: 1 }).then((x) => x.toString('utf8')).catch(() => null);
   }
 
   async setInclude(id, name, on) {
@@ -1508,10 +1719,12 @@ class Admin extends EventEmitter {
     this.tasks.delete(key);
   }
 
-  async publish(id, { mergeKeys = {} } = {}) {
+  async publish(id, { mergeKeys = {}, base = 0 } = {}) {
     await this.ensureServer();
-    const { st, dir } = await this.mustWs(id);
-    const ws = st.workspace;
+    if (!(await this.instances.readState(id))?.workspace) await this.fetchPublished(id);
+    const c = await this.editCtx(id);
+    const { st, ws, dir, remote } = c;
+    if (remote && base && base !== ws.baseVersion) throw err(`Se publicó la versión ${ws.baseVersion} mientras editabas. Tus cambios siguen aquí: revísalos y vuelve a publicar.`, 'EREBASED');
     const { d, inst } = await this.metaDraft(id);
     const meta = cleanMeta(d.meta, id);
     if (!meta.mc) throw err('Elige la versión de Minecraft.');
@@ -1520,7 +1733,8 @@ class Admin extends EventEmitter {
     if ((inst?.version || 0) !== (ws.baseVersion || 0)) {
       throw err(`Hay una versión más nueva publicada (v${inst?.version}). Pulsa "Traer cambios" antes de publicar.`, 'EBEHIND');
     }
-    if (inst?.version && (await this.serverVersion()) >= SYNC_API) {
+    const unlisted = remote && !this.pubSyncs.get(id);
+    if (!remote && inst?.version && (await this.serverVersion()) >= SYNC_API) {
       const pub = await this.fetchPublished(id);
       if (pub?.sync?.revokedAt) {
         await this.applySyncs([pub.sync]);
@@ -1532,9 +1746,9 @@ class Admin extends EventEmitter {
     const key = `publish:${id}`;
     if (this.tasks.has(key)) throw err('Ya se está publicando esta instancia.');
     const progress = this.startProgress(key, 'Comprobando cambios…');
-    const pubDir = path.join(dir, '.vsl', 'pub');
+    const pubDir = remote ? path.join(dir, 'pub') : path.join(dir, '.vsl', 'pub');
     try {
-      const scan = await this.scanWs(id, st);
+      const scan = await c.scan();
       const entries = [];
       const composed = new Map();
       const localKeys = {};
@@ -1545,8 +1759,9 @@ class Admin extends EventEmitter {
         let sha1 = f.sha1;
         let size = f.size;
         let local = f.abs;
-        if (policy === 'merge') {
-          const baseText = b ? await this.baseText(id, f.path) : null;
+        if (remote && b && b.sha1 === f.sha1) { entries.push({ ...b, policy }); continue; }
+        if (policy === 'merge' && (!remote || f.abs)) {
+          const baseText = b && !remote ? await this.baseText(id, f.path) : null;
           const localText = await fsp.readFile(f.abs, 'utf8');
           let text = localText;
           if (baseText != null) {
@@ -1583,6 +1798,7 @@ class Admin extends EventEmitter {
         const x = ws.base?.[e.path];
         return x && String(x.sha1).toLowerCase() === String(e.sha1).toLowerCase() && (x.policy || 'always') === (e.policy || 'always');
       });
+      if (nothing && remote) return { ...inst, unchanged: true };
       if (nothing) {
         const now = (await this.instances.readState(id)) || st;
         await this.instances.writeState(id, { ...now, workspace: { ...now.workspace, hash: ws.hash, localKeys, mergePick: {} } });
@@ -1616,7 +1832,7 @@ class Admin extends EventEmitter {
       if (packApi && meta.serverPacks.length) {
         progress.setPhase('pack', meta.serverPacks.length > 1 ? 'Preparando los packs del servidor…' : 'Preparando el pack del servidor…');
         const list = entries.map((e) => ({ ...e, abs: scan.files.get(e.path)?.abs || null }));
-        for (const p of meta.serverPacks) packs.push(await this.buildPack(p, list, inst, pubDir));
+        for (const p of meta.serverPacks) packs.push(await this.buildPack(p, list, inst, pubDir, remote ? id : null));
       }
       const rps = packs.map((x) => x.rp);
       const packUploads = packs.map((x) => x.upload).filter(Boolean);
@@ -1646,16 +1862,26 @@ class Admin extends EventEmitter {
       const files = entries.map(({ local, ...e }) => e);
       const r = await this.call(`/v1/admin/instances/${id}/publish`, {
         method: 'POST', timeout: 60000,
-        json: { baseVersion: ws.baseVersion || 0, meta, media: this.mediaNames(d), files, ...(packApi ? { rp: rps[0] || null, rps } : {}) },
+        json: { baseVersion: ws.baseVersion || 0, meta, media: this.mediaNames(d), files, ...(remote ? { remote: true } : {}), ...(packApi ? { rp: rps[0] || null, rps } : {}) },
       }).catch(async (e) => {
         if (e.code === 'sync_revoked') {
-          if (ws.baseVersion) await this.dropWs(id).catch(() => {});
-          throw err(ws.baseVersion ? `${e.message} Tu carpeta vuelve a ser una instancia normal.` : e.message, 'EREVOKED');
+          if (ws.baseVersion && !remote) await this.dropWs(id).catch(() => {});
+          throw err(ws.baseVersion && !remote ? `${e.message} Tu carpeta vuelve a ser una instancia normal.` : e.message, 'EREVOKED');
         }
         if (e.code === 'need_sync') throw err(e.message, 'ENEEDSYNC');
+        if (remote && e.code === 'conflict') throw err('Se publicó otra versión mientras editabas. Tus cambios siguen aquí: revísalos y vuelve a publicar.', 'EREBASED');
         throw e;
       });
       const version = r.instance?.version;
+      if (remote) {
+        if (unlisted && api < REMOTE_API) await this.call(`/v1/admin/instances/${id}/sync`, { method: 'DELETE' }).catch(() => {});
+        this.pub.set(id, r.instance);
+        this.manifests.set(id, { version, files });
+        await this.discard(id);
+        await this.dropRemoteDraft(id);
+        this.log.info(`Instancia publicada sin carpeta: ${id} v${version} (${todo.length} subidos)`);
+        return r.instance;
+      }
       for (const [rel, text] of composed) {
         const file = this.instances.baseCopy(id, rel);
         await ensureDir(path.dirname(file));
@@ -1675,7 +1901,7 @@ class Admin extends EventEmitter {
     }
   }
 
-  async buildPack(packPath, list, inst, tmpDir) {
+  async buildPack(packPath, list, inst, tmpDir, fetchId = null) {
     const label = packPath.split('/').pop();
     if (isZipPack(packPath)) {
       const e = list.find((f) => f.path === packPath);
@@ -1687,6 +1913,16 @@ class Admin extends EventEmitter {
     const id = packId(packPath, list);
     const had = rpsOf(inst).find((r) => r.path === packPath);
     if (had && had.id === id && had.sha1) return { rp: had, upload: null };
+    if (fetchId) {
+      const items = [];
+      for (const f of files) {
+        if (f.abs) continue;
+        f.abs = path.join(tmpDir, 'pack-files', f.sha1.toLowerCase());
+        if (items.some((i) => i.dest === f.abs)) continue;
+        items.push({ url: await this.publishedUrl(fetchId, f), dest: f.abs, sha1: f.sha1, size: f.size, label: path.basename(f.path), force: true });
+      }
+      if (items.length) await downloadAll(items, { concurrency: 8 });
+    }
     const missing = files.find((f) => !f.abs);
     if (missing) throw err(`Falta «${missing.path}» en tu carpeta: no se puede preparar el pack del servidor.`, 'ENOPACK');
     await ensureDir(tmpDir);
@@ -1699,11 +1935,11 @@ class Admin extends EventEmitter {
   async metaPacks(id, meta, inst) {
     if (!meta.serverPacks.length || (await this.serverVersion()) < RP_API) return undefined;
     if (meta.serverPacks.length > 1 && (await this.serverVersion()) < PACKS_API) throw err(MANY_PACKS, 'EOLDSERVER');
-    const st = await this.instances.readState(id);
-    const ws = st?.workspace;
+    const c = await this.ctx(id).catch(() => null);
+    const ws = c?.ws;
     if (!ws?.baseVersion) return undefined;
-    const dir = this.instances.gameDir(id);
-    const list = Object.entries(ws.base || {}).map(([p, b]) => ({ ...b, path: p, abs: ws.hash?.[p]?.sha1 === b.sha1 ? path.join(dir, ...p.split('/')) : null }));
+    const { dir, remote } = c;
+    const list = Object.entries(ws.base || {}).map(([p, b]) => ({ ...b, path: p, abs: !remote && ws.hash?.[p]?.sha1 === b.sha1 ? path.join(dir, ...p.split('/')) : null }));
     const old = rpsOf(inst);
     const out = [];
     const todo = [];
@@ -1711,16 +1947,16 @@ class Admin extends EventEmitter {
       const pid = packId(p, list);
       const had = old.find((r) => r.path === p);
       if (had && (!pid || had.id === pid)) out.push(had);
-      else if (pid && (isZipPack(p) || !packFiles(p, list).some((f) => !f.abs))) { out.push(null); todo.push(p); }
+      else if (pid && (remote || isZipPack(p) || !packFiles(p, list).some((f) => !f.abs))) { out.push(null); todo.push(p); }
       else if (had) out.push(had);
     }
     if (!todo.length) return out.length === old.length && out.every((r, i) => r === old[i]) ? undefined : out;
     const key = `meta:${id}`;
-    const tmp = path.join(dir, '.vsl', 'pub-pack');
+    const tmp = remote ? path.join(dir, 'pub-pack') : path.join(dir, '.vsl', 'pub-pack');
     const progress = this.startProgress(key, todo.length > 1 ? 'Preparando los packs del servidor…' : 'Preparando el pack del servidor…');
     try {
       for (const p of todo) {
-        const pack = await this.buildPack(p, list, inst, tmp);
+        const pack = await this.buildPack(p, list, inst, tmp, remote ? id : null);
         if (pack.upload) {
           const { missing = [] } = await this.call(`/v1/admin/instances/${id}/blobs/missing`, { method: 'POST', json: { sha1s: [pack.upload.sha] }, timeout: 60000 });
           if (missing.length) {
@@ -1944,6 +2180,8 @@ class Admin extends EventEmitter {
     const { d } = await this.metaDraft(id).catch(() => ({ d: null }));
     await this.call(`/v1/admin/instances/${id}`, { method: 'DELETE', timeout: 60000 });
     this.pub.set(id, null);
+    this.manifests.delete(id);
+    await this.dropRemoteDraft(id);
     const st = await this.instances.readState(id);
     if (st?.workspace) {
       await this.instances.writeState(id, { ...st, installedVersion: 0, workspace: { ...st.workspace, baseVersion: 0, base: {} } });

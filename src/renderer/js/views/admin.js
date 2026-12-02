@@ -47,7 +47,7 @@ let deniedAt = 0;
 const denied = (need) => {
   if (Date.now() - deniedAt < 2500) return;
   deniedAt = Date.now();
-  toast(`${need}. ${ASK}`, { kind: 'error', timeout: 6000 });
+  toast(need.endsWith('.') ? need : `${need}. ${ASK}`, { kind: 'error', timeout: 6000 });
 };
 
 const RO_SEL = ['apply-version', 'modrinth', 'upload', 'upload-folder', 'content-more'].map((a) => `[data-act="${a}"]`)
@@ -67,7 +67,7 @@ function renderList(root, app) {
   root.innerHTML = `
     <div class="page page--admin">
       <div class="page__head">
-        <div><h1 class="title-lg">Administrar <span class="hl">instancias</span></h1><p class="lead">Cada instancia es una carpeta en tu PC: cámbiala como quieras (mods, configs, resource packs…), pruébala jugando y publica solo lo que cambió.</p></div>
+        <div><h1 class="title-lg">Administrar <span class="hl">instancias</span></h1><p class="lead">Abre una instancia para ver y cambiar lo que tiene. Si la sincronizas, la tienes como carpeta en tu PC: cámbiala como quieras, pruébala jugando y publica solo lo que cambió.</p></div>
         <div class="field__row" id="adm-head"></div>
       </div>
       <div id="adm-note"></div>
@@ -475,8 +475,10 @@ function renderEditor(root, id, app, route = {}) {
     const remove = can('access_remove');
     return { view: add || remove || can('access_view'), add, remove };
   };
-  const lockIn = (box) => {
-    if (!box || !ro()) return;
+  const filesLock = () => (ro() ? need() : ws().remote ? ws().locked || '' : '');
+  const lockIn = (box, files = false) => {
+    const why = files ? filesLock() : ro() ? need() : '';
+    if (!box || !why) return;
     const mine = (el) => el.closest('[data-access]');
     box.querySelectorAll('input, textarea, select').forEach((el) => { if (el.id !== 'ffilter' && !mine(el)) el.disabled = true; });
     box.querySelectorAll('.switch').forEach((el) => { if (!mine(el)) el.classList.add('is-disabled'); });
@@ -486,7 +488,8 @@ function renderEditor(root, id, app, route = {}) {
     box.querySelectorAll(RO_SEL).forEach((el) => {
       if (mine(el)) return;
       el.classList.add('is-ro');
-      if (el.dataset.tip) el.dataset.tipSub = need(); else el.dataset.tip = need();
+      el.dataset.need = why;
+      if (el.dataset.tip) el.dataset.tipSub = why; else el.dataset.tip = why;
     });
   };
   const lockAccess = (el, why) => {
@@ -595,6 +598,7 @@ function renderEditor(root, id, app, route = {}) {
   };
 
   const setWs = (w) => { if (w) d.workspace = w; };
+  const listed = () => ws().synced || ws().remote;
 
   const draw = () => {
     const iconKey = d.media?.icon;
@@ -631,7 +635,7 @@ function renderEditor(root, id, app, route = {}) {
     const files = w.files || [];
     const ch = w.changes || { total: 0 };
     const pending = ch.total > 0 || d.dirtyMeta;
-    info.innerHTML = `${w.synced ? `<span><b>${files.length}</b> archivos</span><span><b>${bytes(files.reduce((a, f) => a + (f.size || 0), 0))}</b></span><span><b>${files.filter((f) => f.path.startsWith('mods/')).length}</b> mods</span>` : '<span>Sin sincronizar en este PC</span>'}
+    info.innerHTML = `${listed() ? `<span><b>${files.length}</b> archivos</span><span><b>${bytes(files.reduce((a, f) => a + (f.size || 0), 0))}</b></span><span><b>${files.filter((f) => f.path.startsWith('mods/')).length}</b> mods</span>` : '<span>Sin sincronizar en este PC</span>'}
       ${pending ? `<button type="button" class="chip chip--hot" data-act="changes" data-tip="Ver qué cambió">${ch.total ? `${ch.total} cambio(s) de archivos` : ''}${ch.total && d.dirtyMeta ? ' + ' : ''}${d.dirtyMeta && d.baseVersion ? 'textos o permisos' : ''}${!d.baseVersion ? 'sin publicar' : ''}</button>` : `<span>${icon('check')} Todo publicado</span>`}
       <span>${d.meta.visibility === 'private' ? `${icon('lock')} privada${d.accessHidden ? (d.meta.discord?.length ? ' · Discord' : '') : ` · ${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' + Discord' : ''}`}` : `${icon('globe')} pública`}</span>`;
     const acts = root.querySelector('#ed-actions');
@@ -640,11 +644,11 @@ function renderEditor(root, id, app, route = {}) {
       ? `${d.baseVersion && d.dirtyMeta ? `<button class="btn btn--ghost is-ro" type="button" data-act="meta-only" data-tip="${need()}">${icon('lock')}Guardar solo textos y permisos</button>` : ''}
         <button class="btn btn--primary is-ro" type="button" data-act="publish" data-tip="${need()}">${icon('lock')}Publicar versión ${next}</button>`
       : `${d.baseVersion && d.dirtyMeta ? `<button class="btn btn--ghost" type="button" data-act="meta-only" data-tip="Publica textos, imágenes y permisos sin subir una versión nueva">${icon('check')}Guardar solo textos y permisos</button>` : ''}
-        <button class="btn btn--primary" type="button" data-act="publish" ${w.synced && !w.behind ? '' : 'disabled'} data-tip="${w.synced ? (w.behind ? 'Primero trae la versión más nueva' : 'Sube solo lo que cambió') : 'Primero sincroniza la instancia con tu PC'}">${icon('upload')}Publicar versión ${next}</button>`;
+        <button class="btn btn--primary" type="button" data-act="publish" ${(w.synced && !w.behind) || (w.remote && !w.locked) ? '' : 'disabled'} data-tip="${esc(w.synced ? (w.behind ? 'Primero trae la versión más nueva' : 'Sube solo lo que cambió') : w.remote ? w.locked || 'Sube solo lo que cambió' : 'Primero sincroniza la instancia con tu PC')}">${icon('upload')}Publicar versión ${next}</button>`;
     hydrateIcons(info);
     hydrateIcons(acts);
     const c = root.querySelector('[data-tab="content"] .count');
-    if (c) c.textContent = w.synced ? (ch.total ? `${ch.total}` : files.length) : '';
+    if (c) c.textContent = listed() ? (ch.total ? `${ch.total}` : files.length) : '';
     c?.classList.toggle('count--hot', Boolean(ch.total));
   };
 
@@ -767,8 +771,9 @@ function renderEditor(root, id, app, route = {}) {
 
   const tabContent = (body) => {
     const w = ws();
-    if (!w.synced) {
-      const p = state.progress.get(id);
+    const p = state.progress.get(id);
+    const syncBtn = (cls, off) => `<button class="btn ${cls}" type="button" data-act="sync" ${syncing || off ? 'disabled' : ''}>${syncing ? '<span class="spin"></span>' : icon('download')}${syncing ? esc(p?.label || 'Sincronizando…') : 'Sincronizar con mi PC'}</button>`;
+    if (!listed()) {
       const needPerm = Boolean(d.baseVersion) && (d.apiVersion || 0) >= 7 && !can('sync');
       body.innerHTML = `
         <div class="panel sync-panel">
@@ -780,9 +785,9 @@ function renderEditor(root, id, app, route = {}) {
             ${needPerm ? `<p class="inst__warn" style="margin-top:10px">${icon('lock')}Para sincronizarla necesitas el permiso «Sincronizar con su carpeta». Pídeselo a quien administra el panel web de Viciont Studios.</p>` : ''}
             ${d.legacy ? `<p class="inst__warn" style="margin-top:10px">${icon('alert')}Tienes cambios de una versión anterior del launcher: al sincronizar se pasarán a tu carpeta.</p>` : ''}
             ${w.error ? `<div class="form-error" style="margin-top:10px">${esc(w.error)}</div>` : ''}
-            <div class="field__row" style="margin-top:14px"><button class="btn btn--primary" type="button" data-act="sync" ${syncing || needPerm ? 'disabled' : ''}>${syncing ? '<span class="spin"></span>' : icon('download')}${syncing ? esc(p?.label || 'Sincronizando…') : 'Sincronizar con mi PC'}</button></div>
+            <div class="field__row" style="margin-top:14px">${syncBtn('btn--primary', needPerm)}</div>
           </div>
-        </div>${ro() && d.publishedFiles?.length ? `
+        </div>${d.publishedFiles?.length ? `
         <div class="files" id="files">
           <div class="files__toolbar"><span class="files__title">${icon('package')}Contenido publicado (v${d.baseVersion})</span><input class="input" id="ffilter" placeholder="Filtrar…" value="${esc(filter)}" style="margin-left:auto"></div>
           <div id="flist"></div>
@@ -795,43 +800,47 @@ function renderEditor(root, id, app, route = {}) {
     }
     const ch = w.changes || { total: 0 };
     body.innerHTML = `
-      <div class="banner-note banner-note--sync">${icon('refresh')}<span><b>Sincronizada con tu carpeta.</b> Todo lo que cambies en ella —desde aquí, desde el ${fileManager(state.info?.platform)} o jugando— queda como cambios sin publicar.${w.dir ? `<small class="mono">${esc(w.dir)}</small>` : ''}</span>${d.baseVersion ? `<button class="btn btn--sm" type="button" data-act="unsync">${icon('eyeOff')}Dejar de sincronizar</button>` : ''}</div>
+      ${w.remote ? `<div class="banner-note banner-note--sync">${icon(w.locked || ro() ? 'eye' : 'edit')}<span><b>Sin sincronizar en este PC.</b> ${w.locked || ro()
+        ? `Puedes ver todo lo que tiene la versión publicada (v${d.baseVersion}).${w.locked && !ro() ? ` ${esc(w.locked)}` : ''}`
+        : `Puedes ver y cambiar lo que tiene la versión publicada (v${d.baseVersion}) sin descargarla: tus cambios se guardan aquí y se suben al publicar. Sincronízala solo si quieres editarla desde una carpeta o probarla jugando.`}</span>${!ro() && !(w.locked && (d.apiVersion || 0) >= 7) ? syncBtn('btn--sm', false) : ''}</div>
+      ${w.conflicts?.length ? `<div class="banner-note">${icon('alert')}<span>Otro administrador publicó una versión nueva mientras editabas y también cambió: <b>${w.conflicts.slice(0, 6).map(esc).join('</b>, <b>')}</b>${w.conflicts.length > 6 ? ` y ${w.conflicts.length - 6} más` : ''}. Si publicas, queda lo tuyo; para dejar lo suyo, deshaz ese cambio.</span></div>` : ''}` : `<div class="banner-note banner-note--sync">${icon('refresh')}<span><b>Sincronizada con tu carpeta.</b> Todo lo que cambies en ella —desde aquí, desde el ${fileManager(state.info?.platform)} o jugando— queda como cambios sin publicar.${w.dir ? `<small class="mono">${esc(w.dir)}</small>` : ''}</span>${d.baseVersion ? `<button class="btn btn--sm" type="button" data-act="unsync">${icon('eyeOff')}Dejar de sincronizar</button>` : ''}</div>`}
       ${w.behind ? `<div class="banner-note">${icon('alert')}<span>Otro administrador publicó la versión ${w.remoteVersion}. Tráela antes de publicar: lo que hayas cambiado tú se respeta.</span><button class="btn btn--sm btn--primary" type="button" data-act="pull">${icon('download')}Traer cambios</button></div>` : ''}
       <div class="files" id="files">
         <div class="files__toolbar">
           <button class="btn btn--sm btn--primary" type="button" data-act="modrinth">${icon('search')}Buscar en Modrinth</button>
           <button class="btn btn--sm" type="button" data-act="upload">${icon('upload')}Añadir archivos</button>
           <button class="btn btn--sm" type="button" data-act="upload-folder">${icon('folder')}Añadir carpeta</button>
-          <button class="btn btn--sm btn--ghost" type="button" data-act="open-ws" data-tip="Abre tu carpeta en el ${fileManager(state.info?.platform)}: lo que cambies ahí también cuenta">${icon('external')}Abrir carpeta</button>
-          <button class="btn btn--sm btn--ghost" type="button" data-act="rescan" data-tip="Vuelve a mirar qué cambió en la carpeta">${icon('refresh')}Comprobar</button>
-          <button class="btn btn--sm btn--ghost" type="button" data-act="content-more">${icon('more')}</button>
+          ${w.remote ? '' : `<button class="btn btn--sm btn--ghost" type="button" data-act="open-ws" data-tip="Abre tu carpeta en el ${fileManager(state.info?.platform)}: lo que cambies ahí también cuenta">${icon('external')}Abrir carpeta</button>`}
+          <button class="btn btn--sm btn--ghost" type="button" data-act="rescan" data-tip="${w.remote ? 'Vuelve a mirar la versión publicada' : 'Vuelve a mirar qué cambió en la carpeta'}">${icon('refresh')}Comprobar</button>
+          ${w.remote && !ch.total ? '' : `<button class="btn btn--sm btn--ghost" type="button" data-act="content-more">${icon('more')}</button>`}
           <input class="input" id="ffilter" placeholder="Filtrar…" value="${esc(filter)}" style="margin-left:auto">
         </div>
         <div class="files__summary">${ch.total
           ? `${icon('alert')}<span><b>${ch.total}</b> cambio(s) sin publicar:</span>${ch.added ? `<button type="button" class="state state--added ${only === 'added' ? 'is-on' : ''}" data-only="added" data-tip="Ver solo estos">${ch.added} nuevo(s)</button>` : ''}${ch.modified ? `<button type="button" class="state state--modified ${only === 'modified' ? 'is-on' : ''}" data-only="modified" data-tip="Ver solo estos">${ch.modified} modificado(s)</button>` : ''}${ch.removed ? `<button type="button" class="state state--removed ${only === 'removed' ? 'is-on' : ''}" data-only="removed" data-tip="Ver solo estos">${ch.removed} se quitará(n)</button>` : ''}${only ? `<button type="button" class="chip chip--add" data-only="">${icon('close')}Mostrar todo</button>` : ''}<button class="btn btn--sm" type="button" data-act="changes">${icon('eye')}Ver cambios</button>`
-          : `${icon('check')}<span>Tu carpeta está igual que la versión ${d.baseVersion ? `publicada (v${d.baseVersion})` : 'guardada'}.</span>`}<span class="files__upd" id="fupd"></span></div>
+          : w.remote ? `${icon('check')}<span>Es el contenido de la versión publicada (v${d.baseVersion}), sin cambios tuyos.</span>` : `${icon('check')}<span>Tu carpeta está igual que la versión ${d.baseVersion ? `publicada (v${d.baseVersion})` : 'guardada'}.</span>`}<span class="files__upd" id="fupd"></span></div>
         <div id="flist"></div>
       </div>
-      <div class="panel" style="margin-top:14px">
+      ${w.remote ? '' : `<div class="panel" style="margin-top:14px">
         <div class="panel__title"><span>Qué se publica de tu carpeta</span></div>
         <div class="chips-list" id="incl"></div>
         ${w.candidates?.length ? `<p class="field__hint" style="margin-top:12px">Estas carpetas están en tu PC pero <b>no</b> se publican (por ejemplo mundos o mapas de minimapas). Añádelas solo si quieres repartirlas:</p><div class="chips-list" id="cand" style="margin-top:8px"></div>` : ''}
-      </div>
+      </div>`}
       <div class="panel" id="rp-box" style="margin-top:14px"></div>
-      <p class="field__hint">${ro() ? '' : 'Arrastra archivos aquí para añadirlos. '}<b>Reemplazar</b> = se sobrescribe en cada actualización. <b>Solo la 1.ª vez</b> = el jugador puede cambiarlo. <b>Fusionar</b> (options.txt) = el jugador solo recibe los ajustes que confirmes al publicar y conserva los suyos (teclas, volumen…). Los mods de Modrinth se descargan desde su CDN: no ocupan espacio en tu servidor.</p>`;
+      <p class="field__hint">${ro() ? '' : 'Arrastra archivos aquí para añadirlos. '}<b>Reemplazar</b> = se sobrescribe cuando lo cambias (en config y shaders, el jugador conserva los ajustes que haya cambiado). <b>Solo la 1.ª vez</b> = el jugador puede cambiarlo. <b>Fusionar</b> (options.txt) = el jugador solo recibe los ajustes que confirmes al publicar y conserva los suyos (teclas, volumen…). Los mods de Modrinth se descargan desde su CDN: no ocupan espacio en tu servidor.</p>`;
     drawFiles(body);
     drawIncl(body);
     drawRp(body);
+    lockIn(body.querySelector('#files'), true);
     paintUpd();
     checkUpdates();
     body.querySelector('#ffilter').addEventListener('input', debounce((e) => { filter = e.target.value.toLowerCase(); shown.clear(); drawFiles(body); }, 150));
     const zone = body.querySelector('#files');
-    zone.addEventListener('dragover', (e) => { e.preventDefault(); if (!ro()) zone.classList.add('drop-hint'); });
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); if (!filesLock()) zone.classList.add('drop-hint'); });
     zone.addEventListener('dragleave', () => zone.classList.remove('drop-hint'));
     zone.addEventListener('drop', async (e) => {
       e.preventDefault();
       zone.classList.remove('drop-hint');
-      if (ro()) { denied(need()); return; }
+      if (filesLock()) { denied(filesLock()); return; }
       const paths = [...e.dataTransfer.files].map((f) => pathFor(f)).filter(Boolean);
       if (!paths.length) return;
       const target = await askFolder(paths.every((p) => /\.jar$/i.test(p)) ? 'mods' : '');
@@ -955,8 +964,8 @@ function renderEditor(root, id, app, route = {}) {
     if (cand) {
       cand.innerHTML = w.candidates.map((c) => `<button class="chip chip--add" type="button" data-incl="${esc(c.name)}" data-tip="Publicar también">${icon(c.dir ? 'folder' : 'file')}${esc(c.name)} <small>${c.dir ? `${c.count} archivos · ` : ''}${bytes(c.size)}</small>${icon('plus')}</button>`).join('');
     }
-    lockIn(box);
-    lockIn(cand);
+    lockIn(box, true);
+    lockIn(cand, true);
     hydrateIcons(body);
   };
 
@@ -965,7 +974,7 @@ function renderEditor(root, id, app, route = {}) {
     try {
       const r = await call('admin:addPaths', id, paths, target);
       setWs(r.workspace);
-      toast(`${r.added} archivo(s) añadidos a tu carpeta.`, { kind: 'success' });
+      toast(`${r.added} archivo(s) añadidos${ws().remote ? '' : ' a tu carpeta'}.`, { kind: 'success' });
       drawTab();
       paintBar();
     } catch (er) { toastError(er); } finally { t(); }
@@ -992,7 +1001,7 @@ function renderEditor(root, id, app, route = {}) {
         ${f.state !== 'same' && canDiff(f) ? `<button class="icon-btn" type="button" data-fdiff="${esc(f.path)}" data-tip="${f.state === 'added' ? 'Ver su contenido' : 'Ver qué cambió'}">${icon('eye')}</button>` : ''}
         <button class="icon-btn" type="button" data-policy="${esc(f.path)}" data-tip="${esc(POLICY[f.policy]?.label || '')}">${icon(POLICY[f.policy]?.icon || 'refresh')}</button>
         ${f.state !== 'same' && d.baseVersion ? `<button class="icon-btn" type="button" data-restore="${esc(f.path)}" data-tip="${f.state === 'added' ? 'Quitar (no estaba publicado)' : 'Deshacer: dejarlo como está publicado'}">${icon('history')}</button>` : ''}
-        ${pubList ? '' : `<button class="icon-btn is-danger" type="button" data-del="${esc(f.path)}" data-tip="Quitar (va a la Papelera)">${icon('trash')}</button>`}
+        ${pubList ? '' : `<button class="icon-btn is-danger" type="button" data-del="${esc(f.path)}" data-tip="${w.remote ? 'Quitar' : 'Quitar (va a la Papelera)'}">${icon('trash')}</button>`}
       </span>
     </div>`;
   };
@@ -1032,7 +1041,7 @@ function renderEditor(root, id, app, route = {}) {
     const box = btn.parentElement;
     btn.replaceWith(tpl.content);
     shown.set(key, to);
-    lockIn(box);
+    lockIn(box, true);
     hydrateIcons(box);
     const next = box.querySelector('[data-more]');
     if (next) moreObs?.observe(next);
@@ -1042,7 +1051,7 @@ function renderEditor(root, id, app, route = {}) {
     const list = body.querySelector('#flist');
     if (!list) return;
     moreObs?.disconnect();
-    const pubList = !ws().synced;
+    const pubList = !listed();
     const w = pubList ? { files: (d.publishedFiles || []).map((f) => ({ ...f, state: 'same' })), removed: [] } : ws();
     const all = w.files || [];
     const titleOf = (f) => f.title || (pubList ? '' : upd.files[f.path]?.title) || '';
@@ -1079,7 +1088,7 @@ function renderEditor(root, id, app, route = {}) {
           <span class="field__row" style="gap:2px">${canDiff(f) ? `<button class="icon-btn" type="button" data-fdiff="${esc(f.path)}" data-tip="Ver lo que se quita">${icon('eye')}</button>` : ''}<button class="icon-btn" type="button" data-restore="${esc(f.path)}" data-tip="Recuperar">${icon('history')}</button></span>
         </div>`).join('')}
       </div>` : '');
-    lockIn(list);
+    lockIn(list, true);
     hydrateIcons(list);
     watchMore(list);
   };
@@ -1098,7 +1107,7 @@ function renderEditor(root, id, app, route = {}) {
 
   let updSig = '';
   const checkUpdates = async (fresh = false) => {
-    if (!d || !ws().synced || upd.busy) return;
+    if (!d || !listed() || upd.busy) return;
     const sig = (ws().files || []).filter((f) => UPD_RE.test(f.path)).map((f) => `${f.path}:${f.size}`).join('|');
     if (!fresh && sig === updSig) return;
     updSig = sig;
@@ -1409,7 +1418,7 @@ function renderEditor(root, id, app, route = {}) {
     if (modBtn) {
       const rel = modBtn.dataset.mod || modBtn.dataset.upd;
       const f = (ws().files || []).find((x) => x.path === rel);
-      if (f) versionsModal(id, d, f, upd.files[rel] || null, { ro: ro(), need: need(), onChange: (w) => { setWs(w); drawTab(); paintBar(); } });
+      if (f) versionsModal(id, d, f, upd.files[rel] || null, { ro: Boolean(filesLock()), need: filesLock() || need(), onChange: (w) => { setWs(w); drawTab(); paintBar(); } });
       return;
     }
     const fd = e.target.closest('[data-fdiff]');
@@ -1490,7 +1499,12 @@ function renderEditor(root, id, app, route = {}) {
       } catch (er) { toastError(er); }
     }
     if (act === 'rescan') {
-      try { setWs(await busy(b, () => call('admin:workspace', id))); drawTab(); paintBar(); } catch (er) { toastError(er); }
+      try {
+        if (ws().remote) await busy(b, reload);
+        else setWs(await busy(b, () => call('admin:workspace', id)));
+        drawTab();
+        paintBar();
+      } catch (er) { toastError(er); }
       checkUpdates(true);
     }
     if (act === 'open-ws') call('admin:openFolder', id).catch(toastError);
@@ -1511,16 +1525,17 @@ function renderEditor(root, id, app, route = {}) {
       if (target == null) return;
       try {
         const r = await call('admin:addFiles', id, target, act === 'upload-folder');
-        if (r) { setWs(r.workspace); toast(`${r.added} archivo(s) añadidos a tu carpeta.`, { kind: 'success' }); drawTab(); paintBar(); }
+        if (r) { setWs(r.workspace); toast(`${r.added} archivo(s) añadidos${ws().remote ? '' : ' a tu carpeta'}.`, { kind: 'success' }); drawTab(); paintBar(); }
       } catch (er) { toastError(er); }
     }
     if (act === 'content-more') {
+      const undo = d.baseVersion && ws().changes?.total;
       menu(b, [
-        { label: 'Importar de Modrinth App', icon: 'download', onClick: async () => { const inst = await pickModrinthInstance(); if (inst) importFolder(id, (w) => { setWs(w); reload(); }, inst); } },
+        ...(ws().remote ? [] : [{ label: 'Importar de Modrinth App', icon: 'download', onClick: async () => { const inst = await pickModrinthInstance(); if (inst) importFolder(id, (w) => { setWs(w); reload(); }, inst); } },
         { label: 'Importar instancia (carpeta)', icon: 'folder', onClick: () => importFolder(id, (w) => { setWs(w); reload(); }) },
-        { label: 'Importar modpack .mrpack', icon: 'package', onClick: () => importMrpack(id, (w) => { setWs(w); reload(); }) },
-        ...(d.baseVersion && ws().changes?.total ? ['-', { label: 'Deshacer todos los cambios', icon: 'history', danger: true, onClick: async () => {
-          const ok = await confirm({ title: '¿Deshacer todos los cambios?', text: 'Tu carpeta volverá a estar como la versión publicada. Los archivos nuevos van a la Papelera.', ok: 'Deshacer', danger: true, icon: 'history' });
+        { label: 'Importar modpack .mrpack', icon: 'package', onClick: () => importMrpack(id, (w) => { setWs(w); reload(); }) }]),
+        ...(undo ? [...(ws().remote ? [] : ['-']), { label: 'Deshacer todos los cambios', icon: 'history', danger: true, onClick: async () => {
+          const ok = await confirm({ title: '¿Deshacer todos los cambios?', text: ws().remote ? 'Se descartan todos tus cambios de archivos sin publicar.' : 'Tu carpeta volverá a estar como la versión publicada. Los archivos nuevos van a la Papelera.', ok: 'Deshacer', danger: true, icon: 'history' });
           if (!ok) return;
           const w = ws();
           const paths = [...w.files.filter((f) => f.state !== 'same').map((f) => f.path), ...w.removed.map((f) => f.path)];
@@ -1575,6 +1590,7 @@ function renderEditor(root, id, app, route = {}) {
   root.innerHTML = '<div class="page"><div class="empty"><span class="spin"></span><p>Abriendo…</p></div></div>';
   offs.push(on('admin-sync-revoked', (list) => { if (d && list.some((x) => x.id === id)) reload().catch(() => {}); }));
   offs.push(on('admin-perms', () => { if (d) draw(); }));
+  offs.push(on('admin-pulled', (x) => { if (d && x === id) reload().catch(() => {}); }));
   offs.push(on('focus', (f) => {
     if (!f) return;
     if (permsStale()) freshPerms(app);
@@ -2100,7 +2116,7 @@ function modrinthModal(id, draft, onChange) {
   const m = modal({
     size: 'lg',
     html: `<div class="modal__body"><h2 class="modal__title">Buscar en <span class="grad-text">Modrinth</span></h2>
-      <p class="modal__text">Solo se muestran los compatibles con Minecraft ${esc(draft.meta.mc)}${draft.meta.loader.type !== 'vanilla' ? ` y ${esc(LOADER_NAMES[draft.meta.loader.type])}` : ''}. Se descargan a tu carpeta con sus dependencias.</p>
+      <p class="modal__text">Solo se muestran los compatibles con Minecraft ${esc(draft.meta.mc)}${draft.meta.loader.type !== 'vanilla' ? ` y ${esc(LOADER_NAMES[draft.meta.loader.type])}` : ''}. ${draft.workspace?.remote ? 'Se añaden' : 'Se descargan a tu carpeta'} con sus dependencias.</p>
       <div class="field__row" style="margin-top:16px">
         <div class="segmented" id="mt"><button type="button" data-t="mod" class="is-active">Mods</button><button type="button" data-t="resourcepack">Resource packs</button><button type="button" data-t="shader">Shaders</button></div>
         <input class="input" id="mq" placeholder="Buscar… (sodium, jei, create…)" autofocus>
@@ -2283,7 +2299,7 @@ async function publish(id, d, onDone) {
     pm.content.querySelector('#ps').innerHTML = p.total > 0 ? `<span><b>${bytes(p.done)}</b> de ${bytes(p.total)}</span><span><b>${speed(p.speed)}</b></span>${p.eta != null ? `<span>quedan <b>${duration(p.eta)}</b></span>` : ''}` : '';
   });
   try {
-    const inst = await call('admin:publish', id, go);
+    const inst = await call('admin:publish', id, { ...go, base: w.remote ? w.baseVersion : 0 });
     pm.setLocked(false);
     pm.close();
     if (inst?.unchanged) toast('No había nada nuevo que publicar: los ajustes que no marcaste se quedan solo en tu PC.', { kind: 'info', timeout: 7000 });
@@ -2293,7 +2309,7 @@ async function publish(id, d, onDone) {
     pm.setLocked(false);
     pm.close();
     toastError(e, 'No se pudo publicar: ');
-    if (e.code === 'EREVOKED') await onDone?.();
+    if (e.code === 'EREVOKED' || e.code === 'EREBASED') await onDone?.();
   } finally { off(); }
 }
 

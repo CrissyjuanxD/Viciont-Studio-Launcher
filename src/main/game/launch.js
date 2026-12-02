@@ -125,7 +125,7 @@ async function argFileIfNeeded(cmd, gameDir) {
 }
 
 class GameProcess extends EventEmitter {
-  constructor(child, logFile) {
+  constructor(child, logFile, watch = null) {
     super();
     this.child = child;
     this.pid = child.pid;
@@ -147,7 +147,7 @@ class GameProcess extends EventEmitter {
         }
       }
     };
-    child.stdout?.on('data', onData);
+    child.stdout?.on('data', (d) => { onData(d); watch?.feed(d); });
     child.stderr?.on('data', onData);
     child.on('error', (e) => { if (this.listenerCount('error')) this.emit('error', e); });
     child.on('exit', (code, signal) => {
@@ -157,6 +157,7 @@ class GameProcess extends EventEmitter {
       const finish = () => {
         if (closed) return;
         closed = true;
+        watch?.end();
         let sent = false;
         const emit = () => { if (!sent) { sent = true; this.emit('exit', { code, signal, duration }); } };
         try { this.log.end(emit); } catch { emit(); }
@@ -185,14 +186,14 @@ async function launchGame(plan, opts) {
     const child = spawn(process.execPath, [fake, opts.gameDir, ...(opts.extraJvm || [])], {
       cwd: opts.gameDir, env: { ...process.env, ...(opts.env || {}), ELECTRON_RUN_AS_NODE: '1' }, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return new GameProcess(child, logFile);
+    return new GameProcess(child, logFile, opts.watch);
   }
   const cmd = buildCommand(plan, opts);
   const args = await argFileIfNeeded(cmd, opts.gameDir);
   const child = spawn(cmd.java, args, {
     cwd: opts.gameDir, env: { ...javaEnv(), ...(opts.env || {}) }, detached: true, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const game = new GameProcess(child, logFile);
+  const game = new GameProcess(child, logFile, opts.watch);
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', (e) => {

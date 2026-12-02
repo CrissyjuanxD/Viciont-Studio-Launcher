@@ -28,6 +28,7 @@ const { getVersionManifest } = require('./game/versions');
 const { listLoaderVersions, supportedGameVersions, LOADERS } = require('./game/loaders');
 const { probeJava } = require('./game/java');
 const { crashText } = require('./game/crash');
+const { packMessage, packText } = require('./game/packwatch');
 
 const isDev = !app.isPackaged;
 const RENDERER = path.join(__dirname, '..', 'renderer');
@@ -284,6 +285,20 @@ function start() {
       if (rp) track('game.heartbeat', { uuid, instance: baseId(d.id), data: { rp } });
       telemetry.flushSoon();
     });
+  });
+  bridge.on('failed', (d) => {
+    track('game.pack_error', { level: 'error', uuid: telemetry.playing.get(d.id)?.uuid, instance: baseId(d.id), message: `No se pudieron actualizar los texture packs de ${instName(d.id)} con el juego abierto: ${d.error}`, data: { kind: 'hot' } });
+  });
+  instances.on('game-packs', (d) => {
+    try {
+      const r = instances.remote.get(baseId(d.id));
+      const head = `Viciont Studios Launcher ${VERSION} · ${instName(d.id)}${r?.version ? ` v${r.version}` : ''} · Minecraft ${r?.mc || '?'} ${r?.loader?.type || ''} · ${new Date().toISOString()}`;
+      const list = (d.guilty.length ? d.guilty : d.issues).slice(0, 25).map((i) => [i.what, i.file, i.why].filter(Boolean).join(' · '));
+      telemetry.trackCrash({
+        uuid: telemetry.playing.get(d.id)?.uuid, level: d.kind === 'files' ? 'warn' : 'error', instance: baseId(d.id), message: packMessage(d, instName(d.id)),
+        data: { kind: d.kind, packs: d.packs, active: d.active, ...(d.cause ? { cause: d.cause } : {}), problems: list },
+      }, packText(d, head), 'game.pack_error');
+    } catch (e) { log.warn('No se pudo enviar el fallo del texture pack:', e.message); }
   });
   instances.on('game-exit', (d) => {
     const uuid = telemetry.gameStopped(d.id);
@@ -584,7 +599,7 @@ function start() {
   on('instances:refresh', () => instances.refresh());
   on('instances:get', (id) => instances.get(id));
   on('instances:install', (id) => { instances.install(id).catch(() => {}); return true; });
-  on('instances:repair', (id) => { instances.install(id, { repair: true }).catch(() => {}); return true; });
+  on('instances:repair', (id, opts) => { instances.install(id, { repair: true, reset: opts?.reset === true }).catch(() => {}); return true; });
   on('instances:cancel', (id) => { instances.cancel(id); return true; });
   on('instances:play', async (id) => {
     try {
@@ -701,7 +716,7 @@ function start() {
     return admin.importMrpack(id, r.filePaths[0]);
   }));
   on('admin:publish', needEdit(async (id, opts) => {
-    const inst = await admin.publish(id, { mergeKeys: opts?.mergeKeys && typeof opts.mergeKeys === 'object' ? opts.mergeKeys : {} });
+    const inst = await admin.publish(id, { mergeKeys: opts?.mergeKeys && typeof opts.mergeKeys === 'object' ? opts.mergeKeys : {}, base: Number(opts?.base) || 0 });
     instances.refresh().then((l) => send('instances', l));
     return inst;
   }));

@@ -438,7 +438,39 @@ function showShell() {
   app.refreshAdmin();
 }
 
+const PULL_SEEN = 'vsl-pull-asked';
+let pullOpen = false;
+async function askPull() {
+  if (pullOpen || anyModalOpen() || $('shell').hidden || !state.admin?.unlocked) return;
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(PULL_SEEN)) || {}; } catch {}
+  const inst = state.instances.find((i) => i.workspace?.behind && i.status === 'installed' && seen[i.id] !== i.version);
+  if (!inst) return;
+  pullOpen = true;
+  try {
+    try { localStorage.setItem(PULL_SEEN, JSON.stringify({ ...seen, [inst.id]: inst.version })); } catch {}
+    const go = await confirm({
+      title: `Hay cambios en ${inst.name}`,
+      text: `${inst.updatedBy || 'Otro administrador'} publicó la versión ${inst.version} y tu carpeta sincronizada sigue en la ${inst.workspace.baseVersion}. ¿Quieres traer esos cambios a tu carpeta? Lo que hayas cambiado tú se respeta.`,
+      ok: 'Traer cambios', cancel: 'Ahora no', icon: 'refresh',
+    });
+    if (!go) return;
+    const close = toast(`Trayendo los cambios de ${inst.name}…`, { timeout: 0 });
+    try {
+      const r = await call('admin:pull', inst.id);
+      emit('admin-pulled', inst.id);
+      toast(r.conflicts.length ? `Versión traída. Se mantuvieron tus cambios en: ${r.conflicts.slice(0, 4).join(', ')}${r.conflicts.length > 4 ? '…' : ''}` : `Tu carpeta de ${inst.name} ya está al día.`, { kind: 'success', timeout: 8000 });
+    } catch (e) { toastError(e); } finally { close(); }
+  } finally {
+    pullOpen = false;
+    setTimeout(askPull, 600);
+  }
+}
+on('admin-perms', () => setTimeout(askPull, 800));
+on('focus', (f) => { if (f) setTimeout(askPull, 800); });
+
 on('instances', () => {
+  setTimeout(askPull, 800);
   paintRail();
   paintTitlebar();
   if (state.route.name === 'instance' && !instance(state.route.id)) app.go({ name: 'home' });

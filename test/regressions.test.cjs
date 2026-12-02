@@ -20,7 +20,7 @@ function load(file, mocks = {}, extra = '') {
 }
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vsl-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return dir;
 }
 const log = { info() {}, warn() {}, error() {} };
@@ -457,9 +457,11 @@ async function hotFixture(t, { hidden = false } = {}) {
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const dl = require(path.join(root, 'src/main/util/downloader.js'));
+  const fsx = require(path.join(root, 'src/main/util/fsx.js'));
   const { Instances } = load('src/main/services/instances.js', {
-    '../game/install': {}, '../game/launch': {}, '../game/crash': {}, './csl': {},
+    '../game/install': { planGame: async () => ({ items: [], posts: [], launchId: 'x', dispose() {} }) }, '../game/launch': {}, '../game/crash': {}, './csl': { isCslFile: () => true, configure: async () => {} },
     '../util/downloader': { ...dl, downloadAll: dl.downloadAllLocal },
+    '../util/fsx': { ...fsx, hashFile: fsx.hashFileLocal },
   });
   const id = 'evento';
   let manifest = null;
@@ -486,7 +488,7 @@ async function hotFixture(t, { hidden = false } = {}) {
     await instances.writeState(id, st);
     return st;
   }
-  return { instances, id, game, file, install, setManifest: (m) => { manifest = m; }, read: (rel) => fs.readFileSync(path.join(game, ...rel.split('/')), 'utf8') };
+  return { instances, id, game, file, install, blobs, setManifest: (m) => { manifest = m; }, read: (rel) => fs.readFileSync(path.join(game, ...rel.split('/')), 'utf8') };
 }
 
 test('con el juego abierto, el launcher cambia solo los packs que cambiaron y quita el botón de actualizar si no hubo nada más', async (t) => {
@@ -638,4 +640,258 @@ test('el launcher elige el jar del mod ViciontRP de cada versión de Minecraft',
   assert.equal(vrp.usesPlugin({ plugin: true }), true);
   assert.equal(vrp.usesPlugin({ serverPacks: ['resourcepacks/A'] }), true);
   assert.equal(vrp.usesPlugin({ serverPacks: [] }), false);
+});
+
+test('al actualizar se conservan los ajustes que cambió el jugador en config y shaders', async (t) => {
+  const f = await hotFixture(t);
+  const ids = { mc: '1.21.1', loader: { type: 'vanilla' } };
+  const write = (rel, text) => { const p = path.join(f.game, ...rel.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+  const update = async (version, files, opts) => { f.setManifest({ version, ...ids, files }); return f.instances.install(f.id, opts); };
+  const sodium = (o) => `${JSON.stringify(o, null, 2)}\n`;
+  const A = [
+    f.file('config/sodium-options.json', sodium({ quality: { clouds: 'FANCY', leaves: 'FANCY' }, perf: { threads: 0 } })),
+    f.file('config/iris.properties', '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.9.3.zip\nmaxShadow=12\n'),
+    f.file('shaderpacks/Comp_r5.9.3.zip', 'zip1'),
+    f.file('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=1\nBLOOM=2\n'),
+    f.file('config/mod.toml', 'a = 1\n[client]\nsize = 1\nlist = [\n  "x",\n  "y"\n]\n[server]\nsize = 5\n'),
+    f.file('config/fancymenu/x.txt', 'layout {\n  a = 1\n}\nlayout {\n  a = 2\n}\n'),
+    f.file('config/video.mp4', 'video1'),
+    f.file('config/igual.json', sodium({ z: 1 })),
+    f.file('mods/x.jar', 'jar'),
+  ];
+  await update(1, A);
+  assert.equal(f.read('config/video.mp4'), 'video1');
+  write('config/sodium-options.json', sodium({ quality: { clouds: 'OFF', leaves: 'FANCY' }, perf: { threads: 0 }, extra: true }));
+  write('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=0\nBLOOM=2\nSUN=9\n');
+  write('config/iris.properties', '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.9.3.zip\nmaxShadow=32\n');
+  write('config/mod.toml', 'a = 1\n[client]\nsize = 3\nlist = [\n  "x",\n  "y"\n]\n[server]\nsize = 5\n');
+  write('config/fancymenu/x.txt', 'layout {\n  a = 9\n}\nlayout {\n  a = 2\n}\n');
+  write('config/video.mp4', 'otro');
+  write('mods/x.jar', 'roto');
+
+  await update(2, [...A, f.file('mods/nuevo.jar', 'n')]);
+  assert.deepEqual(JSON.parse(f.read('config/sodium-options.json')).quality, { clouds: 'OFF', leaves: 'FANCY' });
+  assert.equal(f.read('shaderpacks/Comp_r5.9.3.zip.txt'), 'AO=0\nBLOOM=2\nSUN=9\n');
+  assert.match(f.read('config/iris.properties'), /maxShadow=32/);
+  assert.match(f.read('config/fancymenu/x.txt'), /a = 9/);
+  assert.equal(f.read('config/video.mp4'), 'video1');
+  assert.equal(f.read('mods/x.jar'), 'jar');
+
+  for (const x of A) f.blobs.delete(x.sha1);
+  const B = [
+    f.file('config/sodium-options.json', sodium({ quality: { clouds: 'FAST', leaves: 'FAST' }, perf: { threads: 4 }, nuevo: 7 })),
+    f.file('config/iris.properties', '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.10.zip\nmaxShadow=12\n'),
+    f.file('shaderpacks/Comp_r5.10.zip', 'zip2'),
+    f.file('shaderpacks/Comp_r5.10.zip.txt', 'AO=1\nBLOOM=5\n'),
+    f.file('config/mod.toml', 'a = 2\n[client]\nsize = 1\nlist = [\n  "x",\n  "z"\n]\nfresh = true\n[server]\nsize = 6\n[more]\nb = 1\n'),
+    f.file('config/fancymenu/x.txt', 'layout {\n  a = 3\n}\nlayout {\n  a = 4\n}\n'),
+    f.file('config/video.mp4', 'video2'),
+    f.file('config/igual.json', sodium({ z: 2 })),
+    f.file('mods/x.jar', 'jar'),
+  ];
+  await update(3, B);
+  assert.deepEqual(JSON.parse(f.read('config/sodium-options.json')), { quality: { clouds: 'OFF', leaves: 'FAST' }, perf: { threads: 4 }, extra: true, nuevo: 7 });
+  assert.equal(f.read('config/iris.properties'), '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.10.zip\nmaxShadow=32\n');
+  assert.equal(f.read('shaderpacks/Comp_r5.10.zip.txt'), 'AO=0\nBLOOM=5\nSUN=9\n');
+  assert.equal(f.read('config/mod.toml'), 'a = 2\n[client]\nsize = 3\nlist = [\n  "x",\n  "z"\n]\nfresh = true\n[server]\nsize = 6\n\n[more]\nb = 1\n');
+  assert.equal(f.read('config/fancymenu/x.txt'), 'layout {\n  a = 3\n}\nlayout {\n  a = 4\n}\n');
+  assert.equal(f.read('config/igual.json'), sodium({ z: 2 }));
+  assert.ok(!fs.existsSync(path.join(f.game, 'shaderpacks', 'Comp_r5.9.3.zip')));
+
+  const C = B.filter((x) => !/sodium|igual/.test(x.path));
+  await update(4, C);
+  assert.ok(fs.existsSync(path.join(f.game, 'config', 'sodium-options.json')));
+  assert.ok(!fs.existsSync(path.join(f.game, 'config', 'igual.json')));
+
+  await update(4, C, { repair: true });
+  assert.match(f.read('config/iris.properties'), /maxShadow=32/);
+  await update(4, C, { repair: true, reset: true });
+  assert.match(f.read('config/iris.properties'), /maxShadow=12/);
+  assert.equal(f.read('shaderpacks/Comp_r5.10.zip.txt'), 'AO=1\nBLOOM=5\n');
+});
+
+test('quien ya jugaba antes conserva sus ajustes en la primera actualización, aunque no haya copia de la versión anterior', async (t) => {
+  const f = await hotFixture(t);
+  const v1 = f.file('config/a.json', '{"x":1,"y":1}');
+  await f.install([v1]);
+  fs.writeFileSync(path.join(f.game, 'config', 'a.json'), '{"x":5,"y":1}');
+  f.blobs.delete(v1.sha1);
+  f.setManifest({ version: 2, mc: '1.21.1', loader: { type: 'vanilla' }, files: [f.file('config/a.json', '{"x":2,"y":2,"z":3}')] });
+  await f.instances.install(f.id);
+  assert.equal(f.read('config/a.json'), '{"x":5,"y":1,"z":3}');
+});
+
+test('los packs que añadió el jugador siguen puestos cuando la instancia cambia la lista de resource packs', () => {
+  const kv = require(path.join(root, 'src/main/util/kvfile.js'));
+  const base = 'resourcePacks:["vanilla","file/A.zip"]\nfov:0.0\n';
+  const mine = 'resourcePacks:["vanilla","file/mio.zip","file/A.zip","file/arriba.zip"]\nfov:0.5\n';
+  const next = 'resourcePacks:["vanilla","file/B.zip"]\nfov:0.0\n';
+  assert.equal(kv.merge3(mine, base, next), 'resourcePacks:["vanilla","file/B.zip","file/mio.zip","file/arriba.zip"]\nfov:0.5\n');
+  assert.equal(kv.merge3(base, base, next), next);
+});
+
+test('los ajustes que no se pueden juntar con seguridad no se tocan a medias', () => {
+  const p = require(path.join(root, 'src/main/util/playercfg.js'));
+  assert.equal(p.mergeConfig('config/a.json', '{roto', '{}', '{"a":1}'), null);
+  assert.equal(p.mergeConfig('config/a.json', '{"id":12345678901234567890}', '{}', '{"a":1}'), null);
+  assert.equal(p.mergeConfig('config/a.yml', 'a:\n  b: 1\n', 'a:\n  b: 1\n', 'a:\n  b: 2\n'), null);
+  const cfg = (x, l, extra = '') => `general {\n    I:x=${x}\n    S:l <\n        ${l}\n     >\n${extra}}\n`;
+  assert.equal(p.mergeConfig('config/a.cfg', cfg(2, 'uno'), cfg(1, 'uno'), cfg(1, 'dos', '    B:n=true\n')), cfg(2, 'dos', '    B:n=true\n'));
+  assert.equal(p.mergeConfig('config/a.properties', 'a=1\r\nb=2\r\n', 'a=1\nb=1\n', 'a=3\nb=1\nc=4\n'), 'a=3\r\nb=2\r\nc=4\r\n');
+  assert.equal(p.isPlayerConfig('config/x.json'), true);
+  assert.equal(p.isPlayerConfig('journeymap/config/5.9/journeymap.core.config'), true);
+  assert.equal(p.isPlayerConfig('config/x.png'), false);
+  assert.equal(p.isPlayerConfig('resourcepacks/P/assets/config/x.json'), false);
+  assert.equal(p.isPlayerConfig('mods/x.jar'), false);
+  assert.equal(p.shaderFamily('BSL_v8.4.01.2.zip'), p.shaderFamily('BSL_v10.0.zip'));
+  assert.equal(p.shaderFamily('ComplementaryReimagined_r5.9.3.zip'), 'complementaryreimagined');
+  assert.notEqual(p.shaderFamily('ComplementaryUnbound_r5.zip'), p.shaderFamily('ComplementaryReimagined_r5.zip'));
+});
+
+test('cuando el juego quita los texture packs, el informe dice qué pack y qué archivo lo provocó', () => {
+  const { PackWatch, packMessage, packText } = require(path.join(root, 'src/main/game/packwatch.js'));
+  const plain = [
+    '[04:31:00] [Render thread/INFO]: Reloading ResourceManager: vanilla, fabric-api, file/Quaso',
+    '[04:31:01] [Worker-Main-4/ERROR]: Invalid path in pack: along:textures/a - copia.png, ignoring',
+    '[04:31:02] [Worker-Main-6/WARN]: Failed to load builder (minecraft:default: builder #18 from pack file/Quaso), rejecting',
+    'java.io.FileNotFoundException: minecraft:textures/tab.png',
+    '\tat knot//net.minecraft.X.a(X.java:21)',
+    '[04:31:36] [Render thread/INFO]: Caught error loading resourcepacks, removing all selected resourcepacks',
+    'java.util.concurrent.CompletionException: java.lang.IllegalStateException: Default font failed to load',
+    'Caused by: java.lang.IllegalStateException: Default font failed to load',
+    '[04:31:37] [Render thread/INFO]: Reloading ResourceManager: vanilla, fabric-api',
+    '[04:31:38] [Render thread/WARN]: Removed resource pack file/Mio.zip from options because it is no longer compatible',
+    '[04:31:39] [Render thread/WARN]: Removed resource pack file/Quaso from options because it is no longer compatible',
+    '[04:31:40] [Render thread/WARN]: [EMF]: No textureSize provided for: a.jem.',
+  ];
+  const ev = (l) => {
+    const m = /^\[[\d:]+\] \[([^/]+)\/(\w+)\]: (.*)$/.exec(l);
+    return m ? `  <log4j:Event logger="x" timestamp="1" level="${m[2]}" thread="${m[1]}">\n    <log4j:Message><![CDATA[${m[3]}]]></log4j:Message>` : l;
+  };
+  const xml = [];
+  plain.forEach((l, i) => {
+    const trace = !l.startsWith('[');
+    const first = trace && plain[i - 1].startsWith('[');
+    const last = trace && (plain[i + 1] || '[').startsWith('[');
+    xml.push(`${first ? '    <log4j:Throwable><![CDATA[' : ''}${ev(l)}${last ? '\n]]></log4j:Throwable>' : ''}`);
+    if ((plain[i + 1] || '[').startsWith('[')) xml.push('  </log4j:Event>');
+  });
+  for (const text of [plain.join('\n'), xml.join('\r\n')]) {
+    const w = new PackWatch({ own: (n) => n === 'Quaso' });
+    const got = [];
+    w.on('report', (r) => got.push(r));
+    const buf = Buffer.from(text);
+    for (let i = 0; i < buf.length; i += 37) w.feed(buf.subarray(i, i + 37));
+    w.end();
+    assert.deepEqual(got.map((r) => r.kind), ['total', 'pack']);
+    assert.deepEqual(got[0].packs, ['Quaso']);
+    assert.equal(packMessage(got[0], 'Evento'), 'El juego quitó todos los texture packs en Evento por culpa de «Quaso»: no se pudo cargar una parte de la fuente, falta minecraft:textures/tab.png');
+    assert.match(packText(got[0], 'x'), /a - copia\.png[\s\S]*Caused by: java\.lang\.IllegalStateException/);
+    assert.match(packMessage(got[1], 'Evento'), /«Quaso» en Evento: El juego quitó el pack/);
+    assert.equal(w.list().length, 2);
+    w.feed(`${text}\n${text}\n`);
+    w.end();
+    assert.equal(got.length, 2);
+  }
+});
+
+test('una instancia sin sincronizar se ve, se edita y se publica, y al sincronizarla conserva lo editado', async (t) => {
+  const sha = (x) => crypto.createHash('sha1').update(x).digest('hex');
+  const file = (p, body, extra = {}) => ({ path: p, sha1: sha(body), size: body.length, source: 'upload', policy: 'always', ...extra });
+  const f = adminFixture(t, { versionsByHashes: async () => ({}), projects: async () => [] }, { 'mods/otro.jar': 'mio' });
+  const stateFile = path.join(f.game, '.vsl', 'state.json');
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, '{}');
+  const srv = { version: 4, api: 17, sync: null, files: [file('mods/a.jar', 'a'), file('mods/b.jar', 'b'), file('config/x.json', '{}')], posts: [] };
+  const inst = () => ({ id: 'mia', version: srv.version, createdBy: 'Otro', name: 'Mia' });
+  let perms = ['edit', 'sync'];
+  Object.assign(f.admin, {
+    serverVersion: async () => srv.api,
+    ensureServer: async () => {},
+    current: () => ({ nick: 'Ana', perms }),
+    metaDirty: () => false,
+    mediaNames: () => ({}),
+    uploadMedia: async () => {},
+    uploadAll: async (id, todo) => { srv.up = todo.map((x) => x.name); },
+    metaDraft: async () => ({ d: { meta: { mc: '1.20.1', name: 'Mia', loader: { type: 'fabric', version: '1' } } }, inst: inst() }),
+    discard: async () => {},
+    call: async (url, o = {}) => {
+      if (url.endsWith('/publish')) {
+        srv.posts.push(o.json);
+        if (o.json.baseVersion !== srv.version) throw Object.assign(new Error('x'), { code: 'conflict' });
+        srv.version++;
+        srv.files = o.json.files;
+        return { instance: inst() };
+      }
+      if (url.endsWith('/blobs/missing')) return { missing: o.json.sha1s.filter((s) => !srv.files.some((x) => x.sha1 === s)) };
+      if (url.endsWith('/sync')) { srv.posts.push(o.method); return {}; }
+      return { instance: inst(), manifest: { files: srv.files }, sync: srv.sync };
+    },
+  });
+  const a = f.admin;
+  await a.fetchPublished('mia');
+  let w = await a.wsStatus('mia');
+  assert.equal(w.remote, true);
+  assert.equal(w.synced, false);
+  assert.equal(w.locked, '');
+  assert.deepEqual(w.files.map((x) => x.path).sort(), ['config/x.json', 'mods/a.jar', 'mods/b.jar']);
+  assert.equal(w.changes.total, 0);
+
+  perms = ['edit'];
+  assert.match((await a.wsStatus('mia')).locked, /Sincronizar con su carpeta/);
+  await assert.rejects(a.removeFiles('mia', ['mods/a.jar']), { code: 'ENOPERM' });
+  srv.sync = { revokedAt: 1, revokedBy: 'Jefe' };
+  perms = ['edit', 'sync'];
+  await a.fetchPublished('mia');
+  assert.match((await a.wsStatus('mia')).locked, /Jefe revocó/);
+  srv.sync = null;
+  await a.fetchPublished('mia');
+
+  const own = temp(t);
+  fs.writeFileSync(path.join(own, 'nuevo.jar'), 'nuevo');
+  fs.writeFileSync(path.join(own, 'x.json'), '{"k":1}');
+  await a.addLocal('mia', [path.join(own, 'nuevo.jar')], 'mods');
+  await a.addLocal('mia', [path.join(own, 'x.json')], 'config');
+  await a.removeFiles('mia', ['mods/a.jar']);
+  w = (await a.setPolicy('mia', 'mods/b.jar', 'once')).workspace;
+  assert.deepEqual([w.changes.added, w.changes.modified, w.changes.removed], [1, 2, 1]);
+  assert.equal((await a.quickWs('mia')).changes, 4);
+  assert.equal(fs.readFileSync(path.join(f.game, 'mods/otro.jar'), 'utf8'), 'mio');
+  assert.deepEqual(fs.readdirSync(path.join(f.game, 'mods')), ['otro.jar']);
+
+  srv.version = 5;
+  srv.files = [file('mods/a.jar', 'a'), file('mods/b.jar', 'b2'), file('config/x.json', '{"k":2}'), file('mods/c.jar', 'c')];
+  await assert.rejects(a.publish('mia', { base: 4 }), { code: 'EREBASED' });
+  w = await a.wsStatus('mia');
+  assert.equal(w.baseVersion, 5);
+  assert.deepEqual(w.conflicts, ['config/x.json']);
+  assert.deepEqual(w.files.map((x) => x.path).sort(), ['config/x.json', 'mods/b.jar', 'mods/c.jar', 'mods/nuevo.jar']);
+
+  await a.publish('mia', { base: 5 });
+  const sent = srv.posts.at(-1);
+  assert.equal(sent.remote, true);
+  assert.equal(sent.baseVersion, 5);
+  assert.deepEqual(sent.files.map((x) => [x.path, x.sha1, x.policy]).sort(), [
+    ['config/x.json', sha('{"k":1}'), 'always'], ['mods/b.jar', sha('b2'), 'once'], ['mods/c.jar', sha('c'), 'always'], ['mods/nuevo.jar', sha('nuevo'), 'always'],
+  ]);
+  assert.ok(!srv.posts.includes('DELETE'));
+  w = await a.wsStatus('mia');
+  assert.equal(w.baseVersion, 6);
+  assert.equal(w.changes.total, 0);
+  assert.equal(fs.existsSync(a.remoteDir('mia')), false);
+
+  srv.api = 16;
+  await a.addLocal('mia', [path.join(own, 'nuevo.jar')], 'config');
+  srv.posts.length = 0;
+  await a.publish('mia', { base: 6 });
+  assert.equal(srv.posts.at(-1), 'DELETE');
+
+  await a.addLocal('mia', [path.join(own, 'x.json')], 'config/sub');
+  await a.removeFiles('mia', ['mods/c.jar']);
+  fs.writeFileSync(path.join(f.game, 'mods/c.jar'), 'c');
+  f.setWorkspace({ baseVersion: 7, base: Object.fromEntries(srv.files.map((x) => [x.path, x])) });
+  await a.applyRemote('mia', await a.readRemote('mia'));
+  assert.equal(fs.readFileSync(path.join(f.game, 'config/sub/x.json'), 'utf8'), '{"k":1}');
+  assert.deepEqual(f.trashed, ['mods/c.jar']);
+  assert.equal(await a.readRemote('mia'), null);
 });

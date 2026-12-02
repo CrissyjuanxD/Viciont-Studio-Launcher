@@ -11,9 +11,11 @@ const { downloadAll, pool } = require('../util/downloader');
 const { getText } = require('../util/net');
 const { TaskProgress } = require('../util/progress');
 const kv = require('../util/kvfile');
+const playercfg = require('../util/playercfg');
 const { planGame } = require('../game/install');
 const { launchGame } = require('../game/launch');
 const { collectCrash } = require('../game/crash');
+const { PackWatch } = require('../game/packwatch');
 const csl = require('./csl');
 const vrpmod = require('./vrpmod');
 const { packId } = require('../util/rpack');
@@ -33,6 +35,8 @@ function locOf(rel, kinds) {
   if (rel.includes('/') && STAGED.includes(top) && kinds.includes(top)) return 'h';
   return 'g';
 }
+
+const keepsMine = (rel, rec) => (rec.policy || 'always') === 'always' && rec.managedBy !== 'launcher' && playercfg.isPlayerConfig(rel, rec.size);
 
 const isPackRel = (rel) => topOf(rel) === 'resourcepacks' && String(rel).includes('/');
 const packName = (rel) => String(rel).split('/')[1];
@@ -267,7 +271,7 @@ class Instances extends EventEmitter {
     return url;
   }
 
-  install(id, { repair = false } = {}) {
+  install(id, { repair = false, reset = false } = {}) {
     if (this.tasks.has(id)) return this.tasks.get(id).promise;
     if (this.running.has(id) || this.waiting.has(id)) throw new Error('Cierra el juego antes de actualizar esta instancia');
     const ctrl = new AbortController();
@@ -284,7 +288,7 @@ class Instances extends EventEmitter {
     const task = { ctrl, progress, kind: repair ? 'repair' : 'install' };
     this.tasks.set(id, task);
     this.emitChange(id);
-    task.promise = this._install(id, { repair, signal: ctrl.signal, progress })
+    task.promise = this._install(id, { repair, reset, signal: ctrl.signal, progress })
       .then((r) => {
         this.emit('task-done', { id, ok: true, kind: task.kind });
         return r;
@@ -304,7 +308,7 @@ class Instances extends EventEmitter {
     return task.promise;
   }
 
-  async _install(id, { repair, signal, progress }) {
+  async _install(id, { repair, reset = false, signal, progress }) {
     const test = isTestId(id);
     const bid = baseId(id);
     const gameDir = this.gameDir(id);
@@ -348,7 +352,15 @@ class Instances extends EventEmitter {
       const items = [];
       const merges = [];
       const fresh = [];
+      const bases = [];
+      const incomings = new Set();
       const prevFiles = prev.files || {};
+      const incomingOf = (f, sha, url) => {
+        const incoming = path.join(gameDir, '.vsl', 'incoming', sha);
+        if (!incomings.has(sha)) items.push({ url, dest: incoming, sha1: sha, size: f.size, label: path.basename(f.path), force: true });
+        incomings.add(sha);
+        return incoming;
+      };
       await pool(files, 16, async (f) => {
         const sha = f.sha1.toLowerCase();
         f.loc = locOf(f.path, kinds);
@@ -364,18 +376,34 @@ class Instances extends EventEmitter {
           if (rec && rec.sha1 === sha) return;
           const url = this.fileUrl(bid, f, downloadToken);
           if (!url) return;
-          const incoming = path.join(gameDir, '.vsl', 'incoming', sha);
-          merges.push({ rel: f.path, dest, incoming, prevSha1: rec?.sha1 || null, hidden: f.loc === 'h' });
-          items.push({ url, dest: incoming, sha1: sha, size: f.size, label: path.basename(f.path), force: true });
+          merges.push({ rel: f.path, dest, incoming: incomingOf(f, sha, url), prevSha1: rec?.sha1 || null, hidden: f.loc === 'h' });
           return;
         }
+        const mine = keepsMine(f.path, f);
+        if (mine && rec && !reset && st?.size > 0) {
+          const hidden = f.loc === 'h';
+          const url = this.fileUrl(bid, f, downloadToken);
+          if (rec.sha1 === sha) {
+            const baseFile = this.baseCopy(id, f.path, hidden);
+            if (await exists(baseFile)) return;
+            if ((await hashFile(dest).catch(() => '')) === sha) fresh.push({ rel: f.path, dest, hidden });
+            else if (url) bases.push({ rel: f.path, hidden, incoming: incomingOf(f, sha, url) });
+            return;
+          }
+          const now = await hashFile(dest).catch(() => '');
+          if (now === sha) { fresh.push({ rel: f.path, dest, hidden }); return; }
+          if (now && now !== rec.sha1) {
+            if (url) merges.push({ rel: f.path, dest, incoming: incomingOf(f, sha, url), prevSha1: rec.sha1, hidden, mine: true });
+            return;
+          }
+        }
         if (st) {
-          if (!thorough && rec && rec.sha1 === sha && rec.size === st.size && Math.abs((rec.mtime || 0) - st.mtimeMs) < 2) return;
+          if (!thorough && !(mine && reset) && rec && rec.sha1 === sha && rec.size === st.size && Math.abs((rec.mtime || 0) - st.mtimeMs) < 2) return;
           if (st.size === f.size && (await hashFile(dest).catch(() => '')) === sha) return;
         }
         const url = this.fileUrl(bid, f, downloadToken);
         if (!url) return;
-        if (f.policy === 'merge') fresh.push({ rel: f.path, dest, hidden: f.loc === 'h' });
+        if (mine || f.policy === 'merge') fresh.push({ rel: f.path, dest, hidden: f.loc === 'h' });
         items.push({ url, dest, sha1: sha, size: f.size, label: path.basename(f.path), force: true });
       }, signal);
 
@@ -396,9 +424,17 @@ class Instances extends EventEmitter {
         let base = await fsp.readFile(baseFile, 'utf8').catch(() => null);
         if (base == null && m.prevSha1) base = await getText(this.blobUrl(bid, m.prevSha1, downloadToken), { timeout: 15000, retries: 0 }).catch(() => null);
         const mine = await fsp.readFile(m.dest, 'utf8').catch(() => '');
-        await writeFileAtomic(m.dest, kv.merge3(mine, base, incoming));
+        const text = m.mine ? playercfg.mergeConfig(m.rel, mine, base, incoming) : kv.merge3(mine, base, incoming);
+        if (text == null) await fsp.copyFile(m.incoming, m.dest);
+        else await writeFileAtomic(m.dest, text);
+        if (m.mine) this.log.info(`${id}: ${m.rel} ${text == null ? 'se reemplazó (no se pudo juntar)' : 'se juntó con los ajustes del jugador'}`);
         await ensureDir(path.dirname(baseFile));
-        await fsp.writeFile(baseFile, incoming);
+        await fsp.copyFile(m.incoming, baseFile);
+      }
+      for (const b of bases) {
+        const baseFile = this.baseCopy(id, b.rel, b.hidden);
+        await ensureDir(path.dirname(baseFile));
+        await fsp.copyFile(b.incoming, baseFile).catch(() => {});
       }
       for (const m of fresh) {
         const baseFile = this.baseCopy(id, m.rel, m.hidden);
@@ -406,6 +442,8 @@ class Instances extends EventEmitter {
         await fsp.copyFile(m.dest, baseFile).catch(() => {});
       }
       await rmrf(path.join(gameDir, '.vsl', 'incoming'));
+
+      if (!reset) await this.carryShaders(id, files, prevFiles).catch((e) => this.log.warn('No se pudieron pasar los ajustes del shader:', e.message));
 
       const keep = new Map(files.map((f) => [f.path.toLowerCase(), f]));
       const keptProtected = new Set(files.filter((f) => f.loc === 'p').map((f) => f.sha1.toLowerCase()));
@@ -420,6 +458,14 @@ class Instances extends EventEmitter {
           if (rec.policy === 'once' || rec.policy === 'merge') {
             if (was === 'h') await this.moveFile(this.fileAt(id, rel, rec.sha1, 'h'), safeJoin(gameDir, rel)).catch(() => {});
             continue;
+          }
+          if (keepsMine(rel, rec)) {
+            const file = this.fileAt(id, rel, rec.sha1, was);
+            await fsp.rm(this.baseCopy(id, rel, was === 'h'), { force: true }).catch(() => {});
+            if (!reset && await this.customized(rel, file, rec.sha1)) {
+              if (was === 'h') await this.moveFile(file, safeJoin(gameDir, rel)).catch(() => {});
+              continue;
+            }
           }
           await fsp.rm(this.fileAt(id, rel, rec.sha1, was), { force: true });
           if (was === 'h') await this.pruneDirs(this.hiddenDir(id), rel);
@@ -451,6 +497,40 @@ class Instances extends EventEmitter {
       return { version: manifest.version };
     } finally {
       plan.dispose();
+    }
+  }
+
+  async customized(rel, file, sha1) {
+    const st = await statOrNull(file);
+    if (!st?.isFile() || !st.size || (await hashFile(file).catch(() => sha1)) === sha1) return false;
+    return playercfg.mergeable(rel, await fsp.readFile(file, 'utf8').catch(() => ''));
+  }
+
+  async carryShaders(id, files, prevFiles) {
+    const gameDir = this.gameDir(id);
+    const renamed = playercfg.renamedShaders(Object.keys(prevFiles), files.map((f) => f.path));
+    for (const [from, to] of renamed) {
+      const oldRel = `shaderpacks/${from}.txt`;
+      const newRel = `shaderpacks/${to}.txt`;
+      const mine = await fsp.readFile(safeJoin(gameDir, oldRel), 'utf8').catch(() => '');
+      const old = prevFiles[oldRel];
+      const served = files.some((f) => f.path === newRel);
+      const dest = safeJoin(gameDir, newRel);
+      if (mine.trim() && !prevFiles[newRel] && !(old && !(await this.customized(oldRel, safeJoin(gameDir, oldRel), old.sha1)))) {
+        const base = old ? await fsp.readFile(this.baseCopy(id, oldRel), 'utf8').catch(() => null) : null;
+        const next = served ? await fsp.readFile(dest, 'utf8').catch(() => null) : null;
+        const text = next?.trim() ? playercfg.mergeConfig(newRel, mine, base, next) : served || !(await exists(dest)) ? mine : null;
+        if (text != null) await writeFileAtomic(dest, text);
+        if (text != null) this.log.info(`${id}: ajustes del shader pasados de ${from} a ${to}`);
+      }
+      for (const name of ['config/iris.properties', 'config/oculus.properties']) {
+        const f = files.find((x) => x.path.toLowerCase() === name);
+        const file = f ? this.fileAt(id, f.path, f.sha1, f.loc) : safeJoin(gameDir, name);
+        const text = await fsp.readFile(file, 'utf8').catch(() => null);
+        if (text == null) continue;
+        const next = text.replace(/^(shaderPack\s*=\s*)(.*?)(\r?)$/m, (all, k, v, cr) => (v.replace(/\\(.)/g, '$1').trim() === from ? `${k}${to}${cr}` : all));
+        if (next !== text) await writeFileAtomic(file, next);
+      }
     }
   }
 
@@ -691,6 +771,9 @@ class Instances extends EventEmitter {
       const staged = ws ? null : await this.stage(id, st);
       const o = st.options || {};
       const summary = remote || st.summary || {};
+      const packs = new Set(Object.keys((ws ? ws.hash : st.files) || {}).filter(isPackRel).map((r) => packName(r).toLowerCase()));
+      const watch = new PackWatch({ own: (n) => packs.has(n.toLowerCase()) });
+      watch.on('report', (r) => this.emit('game-packs', { id, ...r }));
       let game;
       try {
         game = await launchGame(plan, {
@@ -703,6 +786,7 @@ class Instances extends EventEmitter {
           resolution: o.resolution || settings.resolution,
           server: o.autoJoin === false ? null : summary.server,
           launcherVersion: hooks.version,
+          watch,
           env: own || (modJar && addMods.includes(modJar)) ? await hooks.bridge?.(id) : null,
         });
       } catch (e) {
@@ -720,6 +804,7 @@ class Instances extends EventEmitter {
         const crash = crashed ? await collectCrash({ gameDir, startedAt: game.startedAt, pid: game.pid, logFile: game.logFile }).catch(() => null) : null;
         this.running.delete(id);
         hooks.closed?.(id);
+        if (ws || isTestId(id) || summary.canManage) await this.packIssues(id, watch.list()).catch(() => {});
         if (staged) await this.unstage(id, { force: true }).catch((e) => this.log.warn(`No se pudieron retirar los archivos ocultos de ${id}:`, e.message));
         const cur = (await this.readState(id)) || st;
         await this.writeState(id, { ...cur, playTime: (cur.playTime || 0) + Math.round(duration / 1000) }).catch(() => {});
@@ -736,6 +821,15 @@ class Instances extends EventEmitter {
       this.emitChange(id);
     });
     return task.promise;
+  }
+
+  async packIssues(id, issues) {
+    const file = path.join(this.gameDir(id), '.vsl', 'pack-issues.json');
+    const keyOf = (i) => `${i.what}|${i.file}|${i.why}`;
+    const old = new Set(await readJson(file, []));
+    if (!issues.some((i) => !old.has(keyOf(i)))) return;
+    await writeJsonAtomic(file, issues.map(keyOf));
+    this.emit('game-packs', { id, kind: 'files', cause: '', guilty: [], packs: [], active: [], raw: [], issues });
   }
 
   async installedAssets(id) {
