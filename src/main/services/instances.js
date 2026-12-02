@@ -380,10 +380,10 @@ class Instances extends EventEmitter {
           return;
         }
         const mine = keepsMine(f.path, f);
-        if (mine && rec && !reset && st?.size > 0) {
+        if (mine && (rec || prev.installedVersion) && !reset && st?.size > 0) {
           const hidden = f.loc === 'h';
           const url = this.fileUrl(bid, f, downloadToken);
-          if (rec.sha1 === sha) {
+          if (rec?.sha1 === sha) {
             const baseFile = this.baseCopy(id, f.path, hidden);
             if (await exists(baseFile)) return;
             if ((await hashFile(dest).catch(() => '')) === sha) fresh.push({ rel: f.path, dest, hidden });
@@ -392,8 +392,8 @@ class Instances extends EventEmitter {
           }
           const now = await hashFile(dest).catch(() => '');
           if (now === sha) { fresh.push({ rel: f.path, dest, hidden }); return; }
-          if (now && now !== rec.sha1) {
-            if (url) merges.push({ rel: f.path, dest, incoming: incomingOf(f, sha, url), prevSha1: rec.sha1, hidden, mine: true });
+          if (now && now !== rec?.sha1) {
+            if (url) merges.push({ rel: f.path, dest, incoming: incomingOf(f, sha, url), prevSha1: rec?.sha1 || null, hidden, mine: true, added: !rec });
             return;
           }
         }
@@ -421,8 +421,7 @@ class Instances extends EventEmitter {
       for (const m of merges) {
         const incoming = await fsp.readFile(m.incoming, 'utf8');
         const baseFile = this.baseCopy(id, m.rel, m.hidden);
-        let base = await fsp.readFile(baseFile, 'utf8').catch(() => null);
-        if (base == null && m.prevSha1) base = await getText(this.blobUrl(bid, m.prevSha1, downloadToken), { timeout: 15000, retries: 0 }).catch(() => null);
+        const base = m.added ? '' : await this.baseText(id, m.rel, m.prevSha1, downloadToken, m.hidden);
         const mine = await fsp.readFile(m.dest, 'utf8').catch(() => '');
         const text = m.mine ? playercfg.mergeConfig(m.rel, mine, base, incoming) : kv.merge3(mine, base, incoming);
         if (text == null) await fsp.copyFile(m.incoming, m.dest);
@@ -443,7 +442,7 @@ class Instances extends EventEmitter {
       }
       await rmrf(path.join(gameDir, '.vsl', 'incoming'));
 
-      if (!reset) await this.carryShaders(id, files, prevFiles).catch((e) => this.log.warn('No se pudieron pasar los ajustes del shader:', e.message));
+      if (!reset) await this.carryShaders(id, files, prevFiles, downloadToken).catch((e) => this.log.warn('No se pudieron pasar los ajustes del shader:', e.message));
 
       const keep = new Map(files.map((f) => [f.path.toLowerCase(), f]));
       const keptProtected = new Set(files.filter((f) => f.loc === 'p').map((f) => f.sha1.toLowerCase()));
@@ -506,7 +505,13 @@ class Instances extends EventEmitter {
     return playercfg.mergeable(rel, await fsp.readFile(file, 'utf8').catch(() => ''));
   }
 
-  async carryShaders(id, files, prevFiles) {
+  async baseText(id, rel, sha1, downloadToken, hidden = false) {
+    const copy = await fsp.readFile(this.baseCopy(id, rel, hidden), 'utf8').catch(() => null);
+    if (copy != null || !sha1) return copy;
+    return getText(this.blobUrl(id, sha1, downloadToken), { timeout: 15000, retries: 0 }).catch(() => null);
+  }
+
+  async carryShaders(id, files, prevFiles, downloadToken) {
     const gameDir = this.gameDir(id);
     const renamed = playercfg.renamedShaders(Object.keys(prevFiles), files.map((f) => f.path));
     for (const [from, to] of renamed) {
@@ -517,7 +522,7 @@ class Instances extends EventEmitter {
       const served = files.some((f) => f.path === newRel);
       const dest = safeJoin(gameDir, newRel);
       if (mine.trim() && !prevFiles[newRel] && !(old && !(await this.customized(oldRel, safeJoin(gameDir, oldRel), old.sha1)))) {
-        const base = old ? await fsp.readFile(this.baseCopy(id, oldRel), 'utf8').catch(() => null) : null;
+        const base = old ? await this.baseText(id, oldRel, old.sha1, downloadToken) : '';
         const next = served ? await fsp.readFile(dest, 'utf8').catch(() => null) : null;
         const text = next?.trim() ? playercfg.mergeConfig(newRel, mine, base, next) : served || !(await exists(dest)) ? mine : null;
         if (text != null) await writeFileAtomic(dest, text);

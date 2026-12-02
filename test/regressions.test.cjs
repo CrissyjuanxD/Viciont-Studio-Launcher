@@ -642,7 +642,7 @@ test('el launcher elige el jar del mod ViciontRP de cada versión de Minecraft',
   assert.equal(vrp.usesPlugin({ serverPacks: [] }), false);
 });
 
-test('al actualizar se conservan los ajustes que cambió el jugador en config y shaders', async (t) => {
+test('al actualizar gana lo que cambió quien publica y el resto de config y shaders se queda como lo tenía el jugador', async (t) => {
   const f = await hotFixture(t);
   const ids = { mc: '1.21.1', loader: { type: 'vanilla' } };
   const write = (rel, text) => { const p = path.join(f.game, ...rel.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
@@ -652,7 +652,7 @@ test('al actualizar se conservan los ajustes que cambió el jugador en config y 
     f.file('config/sodium-options.json', sodium({ quality: { clouds: 'FANCY', leaves: 'FANCY' }, perf: { threads: 0 } })),
     f.file('config/iris.properties', '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.9.3.zip\nmaxShadow=12\n'),
     f.file('shaderpacks/Comp_r5.9.3.zip', 'zip1'),
-    f.file('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=1\nBLOOM=2\n'),
+    f.file('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=1\nBLOOM=2\nFOG=1\n'),
     f.file('config/mod.toml', 'a = 1\n[client]\nsize = 1\nlist = [\n  "x",\n  "y"\n]\n[server]\nsize = 5\n'),
     f.file('config/fancymenu/x.txt', 'layout {\n  a = 1\n}\nlayout {\n  a = 2\n}\n'),
     f.file('config/video.mp4', 'video1'),
@@ -662,7 +662,7 @@ test('al actualizar se conservan los ajustes que cambió el jugador en config y 
   await update(1, A);
   assert.equal(f.read('config/video.mp4'), 'video1');
   write('config/sodium-options.json', sodium({ quality: { clouds: 'OFF', leaves: 'FANCY' }, perf: { threads: 0 }, extra: true }));
-  write('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=0\nBLOOM=2\nSUN=9\n');
+  write('shaderpacks/Comp_r5.9.3.zip.txt', 'AO=0\nBLOOM=8\nFOG=3\nSUN=9\n');
   write('config/iris.properties', '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.9.3.zip\nmaxShadow=32\n');
   write('config/mod.toml', 'a = 1\n[client]\nsize = 3\nlist = [\n  "x",\n  "y"\n]\n[server]\nsize = 5\n');
   write('config/fancymenu/x.txt', 'layout {\n  a = 9\n}\nlayout {\n  a = 2\n}\n');
@@ -671,7 +671,7 @@ test('al actualizar se conservan los ajustes que cambió el jugador en config y 
 
   await update(2, [...A, f.file('mods/nuevo.jar', 'n')]);
   assert.deepEqual(JSON.parse(f.read('config/sodium-options.json')).quality, { clouds: 'OFF', leaves: 'FANCY' });
-  assert.equal(f.read('shaderpacks/Comp_r5.9.3.zip.txt'), 'AO=0\nBLOOM=2\nSUN=9\n');
+  assert.equal(f.read('shaderpacks/Comp_r5.9.3.zip.txt'), 'AO=0\nBLOOM=8\nFOG=3\nSUN=9\n');
   assert.match(f.read('config/iris.properties'), /maxShadow=32/);
   assert.match(f.read('config/fancymenu/x.txt'), /a = 9/);
   assert.equal(f.read('config/video.mp4'), 'video1');
@@ -690,7 +690,7 @@ test('al actualizar se conservan los ajustes que cambió el jugador en config y 
     f.file('mods/x.jar', 'jar'),
   ];
   await update(3, B);
-  assert.deepEqual(JSON.parse(f.read('config/sodium-options.json')), { quality: { clouds: 'OFF', leaves: 'FAST' }, perf: { threads: 4 }, extra: true, nuevo: 7 });
+  assert.deepEqual(JSON.parse(f.read('config/sodium-options.json')), { quality: { clouds: 'FAST', leaves: 'FAST' }, perf: { threads: 4 }, extra: true, nuevo: 7 });
   assert.equal(f.read('config/iris.properties'), '#cabecera\nenableShaders=true\nshaderPack=Comp_r5.10.zip\nmaxShadow=32\n');
   assert.equal(f.read('shaderpacks/Comp_r5.10.zip.txt'), 'AO=0\nBLOOM=5\nSUN=9\n');
   assert.equal(f.read('config/mod.toml'), 'a = 2\n[client]\nsize = 3\nlist = [\n  "x",\n  "z"\n]\nfresh = true\n[server]\nsize = 6\n\n[more]\nb = 1\n');
@@ -721,6 +721,20 @@ test('quien ya jugaba antes conserva sus ajustes en la primera actualización, a
   assert.equal(f.read('config/a.json'), '{"x":5,"y":1,"z":3}');
 });
 
+test('sin copia local de la versión anterior se pide al servidor, y un archivo recién publicado respeta lo demás que tenía el jugador', async (t) => {
+  const f = await hotFixture(t);
+  const v1 = f.file('config/a.json', '{"x":1,"y":1}');
+  await f.install([v1]);
+  fs.rmSync(path.join(f.game, '.vsl', 'base'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(f.game, 'config', 'a.json'), '{"x":5,"y":7}');
+  fs.mkdirSync(path.join(f.game, 'shaderpacks'), { recursive: true });
+  fs.writeFileSync(path.join(f.game, 'shaderpacks', 'B.zip.txt'), 'AO=0\nSUN=9\n');
+  f.setManifest({ version: 2, mc: '1.21.1', loader: { type: 'vanilla' }, files: [f.file('config/a.json', '{"x":2,"y":1}'), f.file('shaderpacks/B.zip.txt', 'AO=3\nFOG=1\n')] });
+  await f.instances.install(f.id);
+  assert.equal(f.read('config/a.json'), '{"x":2,"y":7}');
+  assert.equal(f.read('shaderpacks/B.zip.txt'), 'AO=3\nSUN=9\nFOG=1\n');
+});
+
 test('los packs que añadió el jugador siguen puestos cuando la instancia cambia la lista de resource packs', () => {
   const kv = require(path.join(root, 'src/main/util/kvfile.js'));
   const base = 'resourcePacks:["vanilla","file/A.zip"]\nfov:0.0\n';
@@ -738,6 +752,9 @@ test('los ajustes que no se pueden juntar con seguridad no se tocan a medias', (
   const cfg = (x, l, extra = '') => `general {\n    I:x=${x}\n    S:l <\n        ${l}\n     >\n${extra}}\n`;
   assert.equal(p.mergeConfig('config/a.cfg', cfg(2, 'uno'), cfg(1, 'uno'), cfg(1, 'dos', '    B:n=true\n')), cfg(2, 'dos', '    B:n=true\n'));
   assert.equal(p.mergeConfig('config/a.properties', 'a=1\r\nb=2\r\n', 'a=1\nb=1\n', 'a=3\nb=1\nc=4\n'), 'a=3\r\nb=2\r\nc=4\r\n');
+  assert.equal(p.mergeConfig('config/a.properties', 'a=2\nb=2\nc=9\nd=4\n', 'a=1\nb=1\nc=1\n', 'a=3\nb=1\n'), 'a=3\nb=2\nd=4\n');
+  assert.equal(p.mergeConfig('config/a.json', '{"a":{"x":9,"mio":1},"b":[1],"c":5}', '{"a":{"x":1},"b":[2],"c":1}', '{"a":{"x":4},"b":[2],"n":{"z":1}}'), '{"a":{"x":4,"mio":1},"b":[1],"n":{"z":1}}');
+  assert.equal(p.mergeConfig('config/a.json', '{"a":{"x":9}}', null, '{"a":{"x":4,"y":2}}'), '{"a":{"x":9,"y":2}}');
   assert.equal(p.isPlayerConfig('config/x.json'), true);
   assert.equal(p.isPlayerConfig('journeymap/config/5.9/journeymap.core.config'), true);
   assert.equal(p.isPlayerConfig('config/x.png'), false);

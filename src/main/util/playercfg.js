@@ -30,16 +30,16 @@ function parseJson(text) {
 
 function mergeJson(mine, base, next) {
   const out = {};
-  const inBase = (k) => isPlain(base) && has(base, k);
+  const known = isPlain(base);
+  const inBase = (k) => known && has(base, k);
   for (const k of Object.keys(mine)) {
     if (k === '__proto__') continue;
-    const untouched = inBase(k) && same(mine[k], base[k]);
     if (!has(next, k)) {
-      if (!untouched) out[k] = mine[k];
+      if (!inBase(k)) out[k] = mine[k];
     } else if (isPlain(mine[k]) && isPlain(next[k])) {
-      out[k] = mergeJson(mine[k], inBase(k) ? base[k] : null, next[k]);
+      out[k] = mergeJson(mine[k], !known ? null : inBase(k) && isPlain(base[k]) ? base[k] : {}, next[k]);
     } else {
-      out[k] = untouched ? next[k] : mine[k];
+      out[k] = !known || (inBase(k) && same(base[k], next[k])) ? mine[k] : next[k];
     }
   }
   for (const k of Object.keys(next)) {
@@ -166,12 +166,12 @@ function mergeLines(mineText, baseText, nextText, rel) {
   if (!P || !N || (!P.index.size && !N.index.size)) return null;
   const B = baseText == null ? null : parseLines(baseText, rel);
   const val = (doc, id) => doc?.index.get(id)?.value.trim();
-  for (const [id, row] of P.index) {
+  for (const [id, row] of B ? P.index : []) {
     const was = val(B, id);
-    if (was === undefined || row.value.trim() !== was) continue;
-    const now = N.index.get(id);
-    if (!now) row.drop = true;
-    else if (now.value.trim() !== was) row.value = now.value;
+    const now = val(N, id);
+    if (now === was || now === row.value.trim()) continue;
+    if (now === undefined) row.drop = true;
+    else row.value = N.index.get(id).value;
   }
   const extra = new Map();
   for (const [id, row] of N.index) {
@@ -199,7 +199,7 @@ function mergeConfig(rel, mineText, baseText, nextText) {
   const mine = parseJson(mineText);
   const next = parseJson(nextText);
   if (mine && next) {
-    const out = JSON.stringify(mergeJson(mine, baseText == null ? null : parseJson(baseText), next), null, indentOf(String(mineText)));
+    const out = JSON.stringify(mergeJson(mine, baseText === '' ? {} : parseJson(baseText), next), null, indentOf(String(mineText)));
     return /\n\s*$/.test(String(mineText)) ? `${out}\n` : out;
   }
   if (mine || next || /^\s*[[{]/.test(String(nextText)) || /\.(json|json5|jsonc)$/i.test(rel)) return null;
