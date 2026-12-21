@@ -29,6 +29,7 @@ const byPath = new Intl.Collator();
 const CHANGES_MAX = 400;
 const RP_API = 15;
 const PACKS_API = 16;
+const LISTED_API = 18;
 const MAX_SERVER_PACKS = 8;
 const RP_RELEASES = 'https://github.com/CrissyjuanxD/ViciontRP/releases/latest';
 const canDiff = (f) => !BIN_RE.test(f.path) && !f.policyOnly && (f.size || 0) <= DIFF_MAX && (f.oldSize || 0) <= DIFF_MAX;
@@ -110,7 +111,7 @@ function renderList(root, app) {
             <div class="acard__meta">
               <span class="tag">v${esc(p.version)}</span>
               <span class="tag">${esc(p.mc)} · ${esc(loaderLabel(p.loader))}</span>
-              <span class="tag">${p.visibility === 'private' ? `${icon('lock')} privada${p.accessHidden ? (p.discord?.length ? ' (Discord)' : '') : ` (${(p.allow || []).length}${p.discord?.length ? ' + Discord' : ''})`}` : `${icon('globe')} pública`}</span>
+              <span class="tag">${p.visibility === 'private' ? `${icon('lock')} privada${p.listed ? ' visible' : ''}${p.accessHidden ? (p.discord?.length ? ' (Discord)' : '') : ` (${(p.allow || []).length}${p.discord?.length ? ' + Discord' : ''})`}` : `${icon('globe')} pública`}</span>
               ${l.synced ? `<span class="tag">${icon('refresh')} sincronizada</span>` : ''}
               ${l.behind ? '<span class="chip chip--hot">hay una versión más nueva</span>' : ''}
               ${pending ? `<span class="chip chip--hot">${l.changes ? `${l.changes} cambio(s)` : 'cambios'} sin publicar</span>` : ''}
@@ -637,7 +638,7 @@ function renderEditor(root, id, app, route = {}) {
     const pending = ch.total > 0 || d.dirtyMeta;
     info.innerHTML = `${listed() ? `<span><b>${files.length}</b> archivos</span><span><b>${bytes(files.reduce((a, f) => a + (f.size || 0), 0))}</b></span><span><b>${files.filter((f) => f.path.startsWith('mods/')).length}</b> mods</span>` : '<span>Sin sincronizar en este PC</span>'}
       ${pending ? `<button type="button" class="chip chip--hot" data-act="changes" data-tip="Ver qué cambió">${ch.total ? `${ch.total} cambio(s) de archivos` : ''}${ch.total && d.dirtyMeta ? ' + ' : ''}${d.dirtyMeta && d.baseVersion ? 'textos o permisos' : ''}${!d.baseVersion ? 'sin publicar' : ''}</button>` : `<span>${icon('check')} Todo publicado</span>`}
-      <span>${d.meta.visibility === 'private' ? `${icon('lock')} privada${d.accessHidden ? (d.meta.discord?.length ? ' · Discord' : '') : ` · ${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' + Discord' : ''}`}` : `${icon('globe')} pública`}</span>`;
+      <span>${d.meta.visibility === 'private' ? `${icon('lock')} privada${d.meta.listed ? ' visible' : ''}${d.accessHidden ? (d.meta.discord?.length ? ' · Discord' : '') : ` · ${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' + Discord' : ''}`}` : `${icon('globe')} pública`}</span>`;
     const acts = root.querySelector('#ed-actions');
     const next = (d.baseVersion || 0) + 1;
     acts.innerHTML = ro()
@@ -1135,7 +1136,7 @@ function renderEditor(root, id, app, route = {}) {
     body.innerHTML = `
       <div class="panel">
         <div class="panel__title"><span>¿Quién puede ver esta instancia?</span></div>
-        <div class="segmented" id="vis"><button type="button" data-v="public">${icon('globe')} Pública</button><button type="button" data-v="private">${icon('lock')} Privada</button></div>
+        <div class="segmented" id="vis"><button type="button" data-v="public">${icon('globe')} Pública</button><button type="button" data-v="listed" ${(d.apiVersion || 0) >= LISTED_API ? '' : 'disabled data-tip="Primero actualiza el servidor (pega el código nuevo en Cloudflare y pulsa Deploy)."'}>${icon('eye')} Privada visible</button><button type="button" data-v="private">${icon('lock')} Privada</button></div>
         <p class="field__hint" style="margin-top:10px" id="vis-hint"></p>
       </div>
       <div class="panel" id="allow-box" data-access>
@@ -1175,10 +1176,14 @@ function renderEditor(root, id, app, route = {}) {
         </div>
       </div>`;
     const drawVis = () => {
-      body.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('is-active', b.dataset.v === d.meta.visibility));
-      body.querySelector('#vis-hint').textContent = d.meta.visibility === 'private'
-        ? `Solo la verán (y podrán descargarla) los nicks de la lista${d.meta.discord?.length ? ' y los que estén en el canal de Discord' : ''}. Los archivos privados también están protegidos en el servidor.`
-        : 'Cualquier jugador del launcher la verá y podrá descargarla.';
+      const mode = d.meta.visibility !== 'private' ? 'public' : d.meta.listed ? 'listed' : 'private';
+      const who = `los nicks de la lista${d.meta.discord?.length ? ' y los que estén en el canal de Discord' : ''}`;
+      body.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('is-active', b.dataset.v === mode));
+      body.querySelector('#vis-hint').textContent = {
+        public: 'Cualquier jugador del launcher la verá y podrá descargarla.',
+        listed: `Todos la verán en el launcher (con lo de General y Apariencia), pero solo ${who} podrán descargarla y jugar. A los demás no les llega nada del contenido y verán el botón «No tienes acceso a esta instancia» en gris.`,
+        private: `Solo la verán (y podrán descargarla) ${who}. Los archivos privados también están protegidos en el servidor.`,
+      }[mode];
       const priv = d.meta.visibility === 'private';
       body.querySelector('#allow-box').style.opacity = priv ? '1' : '0.5';
       body.querySelector('#dc-box').style.opacity = priv ? '1' : '0.5';
@@ -1280,9 +1285,10 @@ function renderEditor(root, id, app, route = {}) {
       drawDiscord();
     });
     body.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
-      d.meta.visibility = b.dataset.v;
+      d.meta.visibility = b.dataset.v === 'public' ? 'public' : 'private';
+      d.meta.listed = b.dataset.v === 'listed';
       drawVis();
-      saveMeta({ visibility: b.dataset.v });
+      saveMeta({ visibility: d.meta.visibility, listed: d.meta.listed });
       paintBar();
     }));
     const addFromInput = () => {
@@ -2271,7 +2277,7 @@ async function publish(id, d, onDone) {
     size: 'lg',
     onClose: (r) => answer(r || null),
     html: `<div class="modal__body"><h2 class="modal__title">¿Publicar la versión ${(d.baseVersion || 0) + 1}?</h2>
-      <p class="modal__text">${esc(d.meta.name)} · ${d.meta.visibility === 'private' ? `solo para ${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' y los del canal de Discord' : ''}` : 'visible para todos'}. Los jugadores verán el botón <b>Actualizar</b> y solo se les descargará lo que cambió.</p>
+      <p class="modal__text">${esc(d.meta.name)} · ${d.meta.visibility === 'private' ? `${d.meta.listed ? 'la ven todos, pero solo juegan ' : 'solo para '}${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' y los del canal de Discord' : ''}` : 'visible para todos'}. Los jugadores verán el botón <b>Actualizar</b> y solo se les descargará lo que cambió.</p>
       <div class="files__summary" style="margin-top:14px">${ch.total ? `${ch.added ? `<span class="state state--added">${ch.added} nuevo(s)</span>` : ''}${ch.modified ? `<span class="state state--modified">${ch.modified} modificado(s)</span>` : ''}${ch.removed ? `<span class="state state--removed">${ch.removed} se quitará(n)</span>` : ''}` : '<span>Sin cambios de archivos (solo textos, imágenes o permisos).</span>'}</div>
       ${ok ? `<div class="okeys-box">${ok}</div>` : ''}
       ${changesHtml(d, { compact: true })}

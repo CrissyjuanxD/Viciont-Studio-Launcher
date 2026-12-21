@@ -93,6 +93,7 @@ function cleanMeta(m = {}, id) {
     mc: str(m.mc, 40),
     loader,
     visibility: m.visibility === 'private' ? 'private' : 'public',
+    listed: m.visibility === 'private' && Boolean(m.listed),
     allow,
     memory: { recommended: Math.min(32768, Math.max(0, Math.round(Number(m.memory?.recommended) || 0))) },
     server: str(m.server, 120),
@@ -468,7 +469,7 @@ class Admin extends EventEmitter {
     const b = cleanMeta(d.meta, d.id);
     const LABEL = {
       name: 'Nombre', summary: 'Resumen', description: 'Descripción', mc: 'Versión de Minecraft', loader: 'Cargador',
-      visibility: 'Visibilidad', allow: 'Nicks con permiso', memory: 'RAM recomendada', server: 'Servidor', tags: 'Etiquetas',
+      visibility: 'Visibilidad', listed: 'Privada visible', allow: 'Nicks con permiso', memory: 'RAM recomendada', server: 'Servidor', tags: 'Etiquetas',
       order: 'Orden en la lista', accent: 'Color', changelog: 'Novedades', showFolder: 'Botón «Carpeta»', protect: 'Carpetas ocultas',
       discord: 'Acceso con Discord', deny: 'Nicks retirados', serverPacks: 'Packs del servidor',
     };
@@ -479,7 +480,7 @@ class Admin extends EventEmitter {
       if (k === 'allow') return `${v.length} nick(s)`;
       if (k === 'memory') return v.recommended ? `${v.recommended} MB` : 'sin recomendar';
       if (k === 'tags') return v.join(', ') || '—';
-      if (k === 'showFolder') return v ? 'Sí' : 'No';
+      if (k === 'showFolder' || k === 'listed') return v ? 'Sí' : 'No';
       if (k === 'protect') return v.length ? v.join(', ') : 'ninguna';
       if (k === 'discord') return v.length ? `${v.length} canal(es)` : 'desactivado';
       if (k === 'deny') return `${v.length} nick(s)`;

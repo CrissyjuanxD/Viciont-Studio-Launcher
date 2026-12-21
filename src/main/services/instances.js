@@ -170,7 +170,7 @@ class Instances extends EventEmitter {
       for (let attempt = 0; attempt < 2; attempt++) {
         const token = await this.accounts.session(account);
         try {
-          r = await this.backend.call('/v1/instances', { token, timeout: 15000 });
+          r = await this.backend.call('/v1/instances?locked=1', { token, timeout: 15000 });
           break;
         } catch (e) {
           if (attempt === 0 && e.status === 401 && account) this.accounts.invalidateSession(account);
@@ -214,6 +214,8 @@ class Instances extends EventEmitter {
     else if (st?.installedVersion) status = remote && remote.version > st.installedVersion ? 'update' : 'installed';
     if (journal && !ws) status = st?.installedVersion ? 'update' : 'not-installed';
     if (task) status = task.kind === 'launch' ? 'launching' : 'installing';
+    const locked = Boolean(remote?.locked) && !ws;
+    if (locked && !task) status = 'locked';
     if (this.running.has(id) || this.waiting.has(id)) status = 'running';
     return {
       ...summary,
@@ -222,7 +224,8 @@ class Instances extends EventEmitter {
       test,
       canManage: Boolean(summary.canManage) && !test,
       workspace: ws ? { baseVersion: ws.baseVersion || 0, behind: Boolean(remote && remote.version > (ws.baseVersion || 0)) } : null,
-      available: Boolean(remote),
+      available: Boolean(remote) && !locked,
+      locked,
       installed: Boolean(st?.installedVersion) || Boolean(ws),
       installedVersion: ws ? (ws.baseVersion || null) : (st?.installedVersion || null),
       interrupted: Boolean(journal) && !ws && !task,
@@ -274,8 +277,9 @@ class Instances extends EventEmitter {
   install(id, { repair = false, reset = false } = {}) {
     if (this.tasks.has(id)) return this.tasks.get(id).promise;
     if (this.running.has(id) || this.waiting.has(id)) throw new Error('Cierra el juego antes de actualizar esta instancia');
-    const ctrl = new AbortController();
     const summary = this.remote.get(baseId(id));
+    if (summary?.locked) throw new Error('No tienes acceso a esta instancia');
+    const ctrl = new AbortController();
     const progress = new TaskProgress(id, { name: summary?.name || id, kind: repair ? 'repair' : 'install' });
     let last = 0;
     progress.on('update', (s) => {
@@ -728,6 +732,7 @@ class Instances extends EventEmitter {
     if (!st?.installedVersion && !ws) throw new Error('Primero descarga la instancia');
     if (!ws && await exists(this.journalFile(id))) throw new Error('La última actualización no terminó. Pulsa "Actualizar" para completarla.');
     const remote = this.remote.get(baseId(id));
+    if (!ws && remote?.locked) throw new Error('No tienes acceso a esta instancia');
     if (!ws && remote && remote.version > st.installedVersion && !this.remoteError) throw new Error('Hay una actualización pendiente. Pulsa "Actualizar".');
     if (!st.mc) throw new Error('Elige la versión de Minecraft de esta instancia en Administración.');
 

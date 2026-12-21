@@ -322,6 +322,10 @@
 .play:hover .play__label { animation: glitch-skew 0.4s steps(2) both; }
 .play:active { transform: scale(0.98); }
 .play[disabled] { filter: saturate(0.4) brightness(0.8); pointer-events: none; }
+.play--locked { min-width: 0; height: 60px; padding: 0 26px; gap: 10px; background: #3b3742; color: #cfcad6; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1) inset; font-size: 1.15rem; letter-spacing: 0.06em; }
+.play--locked[disabled] { filter: none; }
+.play--locked::before, .play--locked::after { display: none; }
+.play--locked .i { width: 20px; height: 20px; }
 .play--update { background: linear-gradient(100deg, #7c3aed, #a855f7 45%, #ec4899); }
 .play--running { background: rgba(14, 5, 26, 0.92); border: 1px solid rgba(236, 72, 153, 0.6); box-shadow: 0 0 40px -10px rgba(236, 72, 153, 0.8); cursor: default; }
 .play--running::before { display: none; }

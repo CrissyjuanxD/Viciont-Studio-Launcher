@@ -12,6 +12,7 @@ export function statusChip(i) {
     case 'launching': return '<span class="chip chip--hot">Iniciando…</span>';
     case 'update': return `<span class="chip chip--hot">${icon('refresh')}${i.interrupted ? 'Sin terminar' : 'Actualización'}</span>`;
     case 'installed': return `<span class="chip">${icon('check')}Instalada</span>`;
+    case 'locked': return `<span class="chip">${icon('lock')}Sin acceso</span>`;
     default: return '';
   }
 }
@@ -41,6 +42,8 @@ function actionHtml(inst) {
         <button class="btn btn--danger" type="button" data-act="stop">${icon('stop')}Cerrar juego</button>`;
     case 'update':
       return `<button class="play play--update" type="button" data-act="install">${icon('refresh')}<span class="play__label">${PLAY_LABEL.update}</span></button>`;
+    case 'locked':
+      return `<button class="play play--locked" type="button" disabled>${icon('lock')}<span class="play__label">No tienes acceso a esta instancia</span></button>`;
     case 'installed':
       return `<button class="play" type="button" data-act="play">${icon('play')}<span class="play__label">${PLAY_LABEL.play}</span></button>`;
     default:
@@ -131,7 +134,7 @@ export function render(root, route, app) {
           ${inst.workspace?.behind ? `<p class="inst__warn">${icon('alert')}${esc(inst.updatedBy || 'Otro administrador')} publicó una versión más nueva. Tráela desde Administración antes de seguir cambiando cosas.</p>` : ''}
           ${inst.workspace && !inst.workspace.behind ? `<p class="inst__note">${icon('refresh')}Esta es tu carpeta de trabajo: lo que cambies aquí (mods, configs, options.txt…) es lo que se publica desde Administración.</p>` : ''}
           ${inst.interrupted ? `<p class="inst__warn">${icon('alert')}La descarga anterior no terminó. Pulsa el botón para continuar donde se quedó.</p>` : ''}
-          ${!inst.available && inst.installed ? `<p class="inst__warn">${icon('alert')}${state.instancesMeta.error ? 'No se pudo comprobar el acceso a esta instancia. Revisa tu conexión o vuelve a iniciar sesión.' : 'Esta cuenta no tiene acceso a la instancia, o Viciont Studios la ha retirado.'} Puedes seguir jugando la versión instalada.</p>` : ''}
+          ${!inst.available && inst.installed && !inst.locked ? `<p class="inst__warn">${icon('alert')}${state.instancesMeta.error ? 'No se pudo comprobar el acceso a esta instancia. Revisa tu conexión o vuelve a iniciar sesión.' : 'Esta cuenta no tiene acceso a la instancia, o Viciont Studios la ha retirado.'} Puedes seguir jugando la versión instalada.</p>` : ''}
           ${rec && assigned && rec > assigned ? `<p class="inst__warn">${icon('cpu')}Viciont Studios recomienda ${Math.round(rec / 1024 * 10) / 10} GB de RAM y tienes ${Math.round(assigned / 1024 * 10) / 10} GB asignados. Cámbialo en Opciones.</p>` : ''}
           ${inst.status === 'update' && inst.changelog ? `<div class="panel"><div class="panel__title">Novedades de la versión ${esc(inst.version)}</div><div class="rich">${richText(inst.changelog)}</div></div>` : ''}
         </div>
