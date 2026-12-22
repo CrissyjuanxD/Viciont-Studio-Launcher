@@ -10,6 +10,7 @@ export function esc(value) {
 export const fileManager = (platform) => ({ darwin: 'Finder', linux: 'gestor de archivos' })[platform] || 'Explorador';
 
 const LINK_RE = /\[([^\]\n]+)\]\((https:\/\/(?:[^\s<&()]|&amp;)+)\)|https:\/\/(?:[^\s<&]|&amp;)+/g;
+const PINK_RE = /\[rosa\]([\s\S]+?)\[\/rosa\]/gi;
 const count = (s, c) => s.split(c).length - 1;
 
 function trimUrl(u) {
@@ -35,7 +36,7 @@ function linkify(html) {
 
 export function richText(text) {
   const parts = String(text || '').trim().split(/\n{2,}/).filter(Boolean);
-  return parts.map((p) => `<p>${linkify(esc(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')).replace(/\n/g, '<br>')}</p>`).join('');
+  return parts.map((p) => `<p>${linkify(esc(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(PINK_RE, '<span class="pink">$1</span>')).replace(/\n/g, '<br>')}</p>`).join('');
 }
 
 export function bytes(n, digits = 1) {
