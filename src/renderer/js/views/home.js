@@ -59,7 +59,7 @@ export function render(root, _route, app) {
               <span class="tag">${esc(loaderLabel(i.loader))}</span>
               ${i.visibility === 'private' ? `<span class="tag">${icon('lock')} privada</span>` : ''}
               ${i.test ? `<span class="tag tag--test">${icon('eye')} prueba</span>` : ''}
-              ${i.workspace ? `<span class="tag">${icon('refresh')} sincronizada</span>` : ''}
+              ${i.workspace ? `<span class="tag" data-tip="Sincronizada con tu carpeta">${icon('refresh')}</span>` : ''}
             </div>
           </div>
         </button>`).join('');
