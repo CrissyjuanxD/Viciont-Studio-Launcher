@@ -84,6 +84,7 @@ bridge.on((msg) => {
       emit('task-done', data);
       break;
     case 'accounts': state.accounts = data; emit('accounts', data); break;
+    case 'settings': state.settings = data; emit('settings', data); break;
     case 'update': state.update = data; emit('update', data); break;
     case 'focus': state.focused = data; emit('focus', data); break;
     default: emit(type, data);

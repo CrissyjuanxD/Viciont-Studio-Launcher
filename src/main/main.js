@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const { app, BrowserWindow, protocol, ipcMain, shell, dialog, Tray, Menu, nativeImage, session, clipboard } = require('electron');
 const paths = require('./core/paths');
 const log = require('./core/log');
-const { Settings, totalMB, DEFAULT_JVM, recommendedMax } = require('./core/settings');
+const { Settings, ZOOMS, totalMB, DEFAULT_JVM, recommendedMax } = require('./core/settings');
 const { credentialsPersistent } = require('./core/secure');
 const { setUserAgent, getJson, cached } = require('./util/net');
 const { dirSize, rmrf, exists, readJson } = require('./util/fsx');
@@ -120,8 +120,29 @@ function start() {
     if (win && !win.isDestroyed()) win.webContents.send('vsl:event', { type, data });
   };
 
+  const overlay = (f) => ({ color: '#07030d', symbolColor: '#e9e0ff', height: Math.round(36 * f) });
+  const lights = (f) => ({ x: 14, y: Math.max(0, Math.round(18 * f - 7)) });
+
+  function applyZoom() {
+    if (!win || win.isDestroyed()) return;
+    const f = settings.get().zoom / 100;
+    win.webContents.setZoomFactor(f);
+    if (process.platform === 'darwin') win.setWindowButtonPosition(lights(f));
+    else win.setTitleBarOverlay(overlay(f));
+  }
+
+  function stepZoom(dir) {
+    const now = settings.get().zoom;
+    const next = dir ? ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(now) + dir))] : 100;
+    if (next === now) return;
+    const out = settings.set({ zoom: next });
+    applyZoom();
+    send('settings', out);
+  }
+
   async function createWindow() {
     const saved = await readJson(stateFile, {});
+    const zoom = settings.get().zoom / 100;
     win = new BrowserWindow({
       width: saved.width || 1180,
       height: saved.height || 720,
@@ -133,9 +154,10 @@ function start() {
       icon: path.join(RENDERER, 'img', 'icon.png'),
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
-        ? { trafficLightPosition: { x: 14, y: 11 } }
-        : { titleBarOverlay: { color: '#07030d', symbolColor: '#e9e0ff', height: 36 } }),
+        ? { trafficLightPosition: lights(zoom) }
+        : { titleBarOverlay: overlay(zoom) }),
       webPreferences: {
+        zoomFactor: zoom,
         preload: path.join(__dirname, '..', 'preload', 'preload.js'),
         contextIsolation: true,
         sandbox: true,
@@ -154,10 +176,16 @@ function start() {
       return { action: 'deny' };
     });
     wc.on('will-attach-webview', (e) => e.preventDefault());
+    wc.on('did-navigate', applyZoom);
     wc.on('before-input-event', (e, input) => {
       const mod = input.control || input.meta;
       if (!isDev && (input.key === 'F5' || (mod && ['r', 'R'].includes(input.key)) || (mod && (input.shift || input.alt) && ['i', 'I'].includes(input.key)))) e.preventDefault();
       if (isDev && input.key === 'F12' && input.type === 'keyDown') wc.toggleDevTools();
+      const dir = { '+': 1, '=': 1, '-': -1, _: -1, 0: 0 }[input.key];
+      if (mod && !input.alt && dir !== undefined && input.type === 'keyDown') {
+        e.preventDefault();
+        stepZoom(dir);
+      }
     });
     wc.on('render-process-gone', (_, d) => {
       log.error('La interfaz se cerró:', d.reason);
@@ -473,7 +501,7 @@ function start() {
 
   on('settings:get', () => settings.get());
   on('settings:set', (patch) => {
-    const allowed = ['memory', 'jvmArgs', 'resolution', 'javaPaths', 'onLaunch', 'reopenOnExit', 'concurrency', 'effects', 'hardwareAcceleration', 'autoUpdate', 'discordRpc', 'discordHidePrivate'];
+    const allowed = ['memory', 'jvmArgs', 'resolution', 'javaPaths', 'onLaunch', 'reopenOnExit', 'concurrency', 'effects', 'zoom', 'hardwareAcceleration', 'autoUpdate', 'discordRpc', 'discordHidePrivate'];
     if (isDev) allowed.push('apiBase');
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
     if (clean.javaPaths) {
@@ -483,6 +511,7 @@ function start() {
     const out = settings.set(clean);
     if (out.apiBase !== before) instances.refresh().then((l) => send('instances', l));
     if ('discordRpc' in clean || 'discordHidePrivate' in clean) updatePresence();
+    if ('zoom' in clean) applyZoom();
     return out;
   });
   let chosenDataDir = null;

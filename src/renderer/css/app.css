@@ -90,7 +90,7 @@
   -webkit-app-region: drag;
 }
 .titlebar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, rgba(236, 72, 153, 0.6), rgba(168, 85, 247, 0.6), transparent); opacity: 0.55; }
-.os-mac .titlebar { padding: 0 14px 0 84px; }
+.os-mac .titlebar { padding: 0 14px 0 calc(84px / var(--zoom, 1)); }
 .titlebar__brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .titlebar__brand img { width: 22px; filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.8)); }
 .titlebar__name { font: 400 1.08rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: #fff; }
@@ -226,7 +226,7 @@
 
 /* Inicio: textos originales y espacio central para la marca del fondo. */
 .home { position: relative; isolation: isolate; min-height: 100%; display: flex; flex-direction: column; padding: 0; }
-.home__hero { position: relative; display: flex; align-items: flex-start; flex: 1; min-height: clamp(200px, calc(100vh - 400px), 290px); gap: 22px; padding: 38px 44px 14px; }
+.home__hero { position: relative; display: flex; align-items: flex-start; flex: 1; min-height: max(200px, min(100vh - 415px, 100vh - 170px - (100vw - var(--rail-w) - 84px) * 0.1875)); gap: 22px; padding: 38px 44px 14px; }
 .home__emblem { width: 78px; flex: none; }
 .home__brand { display: grid; gap: 8px; min-width: 0; }
 .home__title { font: 400 3rem/0.9 var(--font-display); letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
@@ -239,7 +239,8 @@
 .section-head .title-md { display: flex; align-items: center; gap: 12px; }
 .section-head .title-md::before { content: ''; width: 26px; height: 2px; background: var(--grad); box-shadow: var(--glow-pink); }
 
-.grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.grid-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 780px) { .grid-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .icard {
   position: relative; display: grid; grid-template-rows: auto 1fr; min-width: 0; text-align: left; padding: 0;
   border-radius: 13px; overflow: hidden; border: 1px solid var(--line); background: rgba(12, 4, 22, 0.72);
@@ -248,13 +249,13 @@
 .icard:hover { border-color: rgba(236, 72, 153, 0.65); background: rgba(30, 10, 45, 0.85); }
 .icard__media { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #14072a; }
 .icard__media img { width: 100%; height: 100%; object-fit: cover; }
-.icard__body { position: relative; min-width: 0; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
-.icard__icon { position: absolute; left: 12px; top: -22px; width: 34px; height: 34px; border-radius: 9px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.55); background: #14072a; }
+.icard__body { position: relative; min-width: 0; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.icard__icon { position: absolute; left: 16px; top: -34px; width: 48px; height: 48px; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.55); background: #14072a; }
 .icard__icon img, .icard__icon .cover-mini { width: 100%; height: 100%; object-fit: cover; }
-.icard__name { font: 400 1.2rem/1 var(--font-display); letter-spacing: 0.03em; text-transform: uppercase; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.icard__meta { display: flex; flex-wrap: wrap; gap: 4px; }
-.icard__meta .tag { font-size: 0.62rem; padding: 2px 5px; }
-.icard__status { position: absolute; top: 6px; right: 6px; line-height: 1; }
+.icard__name { font: 400 1.5rem/1 var(--font-display); letter-spacing: 0.03em; text-transform: uppercase; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icard__meta { display: flex; flex-wrap: wrap; gap: 5px; }
+.icard__meta .tag { font-size: 0.68rem; padding: 3px 7px; }
+.icard__status { position: absolute; top: 10px; right: 10px; line-height: 1; }
 .icard__status .chip { font-size: 0.62rem; }
 
 .cover-mini { position: relative; display: grid; place-items: center; overflow: hidden; width: 100%; height: 100%; background: radial-gradient(120% 90% at 15% 0%, rgba(168, 85, 247, 0.7), transparent 55%), radial-gradient(90% 80% at 100% 100%, rgba(236, 72, 153, 0.6), transparent 60%), #0b0316; }
@@ -268,6 +269,7 @@
   color: var(--muted); font-size: 0.82rem; pointer-events: none;
 }
 .home__footer > * { pointer-events: auto; }
+@media (max-width: 780px) { .home__footer { position: static; } }
 .home__footer b { color: #f0abfc; font-weight: 600; }
 .socials { display: flex; gap: 8px; }
 .social-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035); color: var(--text-2); transition: 0.25s var(--ease); }

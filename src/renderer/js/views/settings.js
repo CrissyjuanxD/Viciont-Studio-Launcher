@@ -12,6 +12,8 @@ const UNINSTALL = {
   linux: 'Si usas la <b>AppImage</b>, borra el archivo. Si instalaste el paquete <b>.deb</b> o <b>.rpm</b>, quítalo desde tu tienda de aplicaciones o con <code>sudo apt remove viciont-studios-launcher</code> (o <code>sudo dnf remove viciont-studios-launcher</code>). Tus instancias y mundos se quedan en la carpeta de datos de arriba y tus cuentas en <code>~/.config/ViciontStudioLauncher</code>: bórralas también si quieres eliminarlo todo.',
 };
 
+const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+
 const TABS = [
   ['game', 'Juego', 'cpu'],
   ['launcher', 'Launcher', 'zap'],
@@ -195,6 +197,14 @@ const PANES = {
           <span class="field__hint">Más descargas a la vez = más rápido con buena conexión. Si tu internet es lento, baja a 4-6.</span></div>
       </div>
       <div class="settings__section">
+        <h3>Nivel de zoom</h3>
+        <p class="field__hint">Hace más pequeño o más grande todo el launcher; 100 es el tamaño normal. También puedes cambiarlo con <b>${state.info?.platform === 'darwin' ? 'Cmd' : 'Ctrl'} +</b> y <b>${state.info?.platform === 'darwin' ? 'Cmd' : 'Ctrl'} −</b>, y volver a 100 con <b>${state.info?.platform === 'darwin' ? 'Cmd' : 'Ctrl'} 0</b>.</p>
+        <div class="zoom">
+          <div class="zoom__marks">${ZOOMS.map((z) => `<button type="button" data-z="${z}">${z}</button>`).join('')}</div>
+          <input class="range" type="range" id="zoom" min="0" max="${ZOOMS.length - 1}" step="1" aria-label="Nivel de zoom">
+        </div>
+      </div>
+      <div class="settings__section">
         <h3>Efectos visuales</h3>
         <div class="opt-grid">
           ${opt('effects', 'full', 'Completos', 'Fondo animado, glitch y todas las animaciones.')}
@@ -229,6 +239,19 @@ const PANES = {
     pane.querySelector('#discord-private').addEventListener('change', (e) => save({ discordHidePrivate: !e.target.checked }, true));
     pane.querySelector('#hwacc').addEventListener('change', (e) => save({ hardwareAcceleration: e.target.checked }));
     pane.querySelector('#autoupd').addEventListener('change', (e) => save({ autoUpdate: e.target.checked }, true));
+    const zoom = pane.querySelector('#zoom');
+    const paintZoom = (i) => {
+      zoom.value = i;
+      zoom.setAttribute('aria-valuetext', `${ZOOMS[i]} %`);
+      zoom.style.setProperty('--p', `${(i / (ZOOMS.length - 1)) * 100}%`);
+      pane.querySelectorAll('[data-z]').forEach((b) => b.classList.toggle('is-active', Number(b.dataset.z) === ZOOMS[i]));
+    };
+    const syncZoom = (st) => paintZoom(Math.max(0, ZOOMS.indexOf(st.zoom)));
+    const offZoom = on('settings', (st) => { if (zoom.isConnected) syncZoom(st); else offZoom(); });
+    syncZoom(s);
+    zoom.addEventListener('input', () => paintZoom(Number(zoom.value)));
+    zoom.addEventListener('change', () => save({ zoom: ZOOMS[Number(zoom.value)] }, true));
+    pane.querySelectorAll('[data-z]').forEach((b) => b.addEventListener('click', () => save({ zoom: Number(b.dataset.z) }, true)));
     const conc = pane.querySelector('#conc');
     const setConc = (v) => { conc.value = Math.max(1, Math.min(24, v)); save({ concurrency: Number(conc.value) }, true); };
     pane.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => setConc(Number(conc.value) + Number(b.dataset.c))));

@@ -15,6 +15,8 @@ function recommendedMax() {
 
 const DEFAULT_JVM = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20';
 
+const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+
 const DEFAULTS = {
   dataDir: null,
   memory: { min: 1024, max: recommendedMax() },
@@ -25,6 +27,7 @@ const DEFAULTS = {
   reopenOnExit: true,
   concurrency: 10,
   effects: 'full',
+  zoom: 100,
   hardwareAcceleration: true,
   apiBase: '',
   autoUpdate: true,
@@ -62,6 +65,7 @@ function sanitize(s) {
   out.reopenOnExit = s?.reopenOnExit !== false;
   out.concurrency = clampInt(s?.concurrency, 1, 24, d.concurrency);
   out.effects = ['full', 'reduced', 'minimal'].includes(s?.effects) ? s.effects : d.effects;
+  out.zoom = ZOOMS.includes(s?.zoom) ? s.zoom : d.zoom;
   out.hardwareAcceleration = s?.hardwareAcceleration !== false;
   out.apiBase = typeof s?.apiBase === 'string' && /^https?:\/\/[^\s]+$/i.test(s.apiBase.trim()) ? s.apiBase.trim().replace(/\/+$/, '') : '';
   out.autoUpdate = s?.autoUpdate !== false;
@@ -101,4 +105,4 @@ class Settings extends EventEmitter {
   }
 }
 
-module.exports = { Settings, DEFAULTS, DEFAULT_JVM, totalMB, recommendedMax };
+module.exports = { Settings, ZOOMS, DEFAULTS, DEFAULT_JVM, totalMB, recommendedMax };

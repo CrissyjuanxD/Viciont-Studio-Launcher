@@ -513,6 +513,9 @@ on('close-requested', async () => {
 });
 on('closing', () => toast('Pausando descargas de forma segura…', { timeout: 0 }));
 
+const setZoom = (s) => document.documentElement.style.setProperty('--zoom', s.zoom / 100);
+on('settings', setZoom);
+
 async function boot() {
   const bootFx = bootScreen();
   hydrateIcons(document);
@@ -526,6 +529,7 @@ async function boot() {
     state.info = info;
     document.documentElement.classList.toggle('os-mac', info.platform === 'darwin');
     state.settings = settings;
+    setZoom(settings);
     state.accounts = accounts;
     state.update = info.update;
     setInstances(list);
