@@ -1,3 +1,5 @@
+import { playIntro } from './intro.js';
+
 let level = 'full';
 let idle = false;
 const idleListeners = new Set();
@@ -164,7 +166,8 @@ export function bindTilt(root) {
 
 export function bootScreen() {
   const el = document.getElementById('boot');
-  if (!el) return { done: () => {} };
+  if (!el) return { done: () => {}, cut: () => {} };
+  if (document.documentElement.classList.contains('has-intro')) return playIntro(el);
   const quick = reducedMotion();
   if (!quick) [...el.querySelectorAll('.boot__line')].forEach((l, i) => setTimeout(() => l.classList.add('on'), 100 + i * 220));
   const t0 = performance.now();
@@ -176,6 +179,7 @@ export function bootScreen() {
         setTimeout(() => el.remove(), 600);
       }, wait);
     },
+    cut() {},
   };
 }
 

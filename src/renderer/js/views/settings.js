@@ -79,7 +79,6 @@ const PANES = {
             <div class="stepper"><button type="button" data-step="max:-512">−</button><input id="mem-max" inputmode="numeric" value="${s.memory.max}"><span class="stepper__unit">MB</span><button type="button" data-step="max:512">+</button></div></div>
         </div>
         <input class="range" type="range" id="mem-range" min="1024" max="${Math.max(2048, total - 1024)}" step="512" value="${s.memory.max}">
-        <div class="mem-bar"><span id="mem-bar-max"></span></div>
         <p class="field__hint" id="mem-note"></p>
       </div>
       <div class="settings__section">
@@ -105,8 +104,6 @@ const PANES = {
     const range = pane.querySelector('#mem-range');
     const paint = () => {
       const mx = Number(max.value) || 0;
-      const pct = Math.min(100, (mx / total) * 100);
-      pane.querySelector('#mem-bar-max').style.width = `${pct}%`;
       range.value = mx;
       range.style.setProperty('--p', `${((mx - range.min) / (range.max - range.min)) * 100}%`);
       const note = pane.querySelector('#mem-note');
@@ -205,6 +202,15 @@ const PANES = {
         </div>
       </div>
       <div class="settings__section">
+        <h3>Animación de entrada</h3>
+        <div class="opt-grid">
+          ${opt('intro', 'full', 'Completa', 'El logo aparece con glitch y efectos de sonido. Se puede saltar con Enter.')}
+          ${opt('intro', 'simple', 'Sencilla', 'La pantalla de carga de siempre: más corta y sin sonido.')}
+        </div>
+        <label class="switch"><input type="checkbox" id="intro-sound" ${s.introSound ? 'checked' : ''} ${s.intro === 'full' ? '' : 'disabled'}> Efectos de sonido en la animación</label>
+        <p class="field__hint">El cambio se nota la próxima vez que abras el launcher. Con los efectos visuales en «Mínimos» siempre sale la sencilla.</p>
+      </div>
+      <div class="settings__section">
         <h3>Efectos visuales</h3>
         <div class="opt-grid">
           ${opt('effects', 'full', 'Completos', 'Fondo animado, glitch y todas las animaciones.')}
@@ -230,7 +236,9 @@ const PANES = {
       if (!r) return;
       pane.querySelectorAll(`[data-k="${b.dataset.k}"]`).forEach((x) => x.classList.toggle('is-active', x === b));
       if (b.dataset.k === 'effects') { setEffects(r.effects); app.bg.refresh(); }
+      if (b.dataset.k === 'intro') pane.querySelector('#intro-sound').disabled = r.intro !== 'full';
     }));
+    pane.querySelector('#intro-sound').addEventListener('change', (e) => save({ introSound: e.target.checked }, true));
     pane.querySelector('#reopen').addEventListener('change', (e) => save({ reopenOnExit: e.target.checked }, true));
     pane.querySelector('#discord').addEventListener('change', (e) => {
       save({ discordRpc: e.target.checked }, true);
@@ -293,7 +301,10 @@ const PANES = {
       </div>
       <div class="settings__section">
         <h3>Desinstalar</h3>
-        <p class="field__hint">${UNINSTALL[info.platform] || UNINSTALL.win32}</p>
+        ${info.uninstaller ? `
+        <p class="field__hint">El desinstalador te preguntará si quieres <b>conservar tus instancias y mundos</b> (para reinstalar más tarde) o <b>borrarlo todo</b>.</p>
+        <div class="field__row"><button class="btn btn--sm btn--danger" type="button" id="uninstall">${icon('trash')}Desinstalar el launcher</button></div>` : `
+        <p class="field__hint">${UNINSTALL[info.platform] || UNINSTALL.win32}</p>`}
       </div>`;
     const sizes = pane.querySelector('#sizes');
     call('settings:storage').then((s) => {
@@ -301,6 +312,16 @@ const PANES = {
     }).catch(() => { sizes.innerHTML = '<dt>No se pudo calcular</dt><dd></dd>'; });
     pane.querySelector('#open-data').addEventListener('click', () => call('app:openFolder', 'data').catch(toastError));
     pane.querySelector('#open-logs').addEventListener('click', () => call('app:openFolder', 'logs').catch(toastError));
+    pane.querySelector('#uninstall')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const ok = await confirm({
+        title: '¿Desinstalar el launcher?',
+        text: 'El launcher se cerrará y se abrirá su desinstalador. Ahí eliges si conservas tus instancias y mundos o si lo borras todo.',
+        ok: 'Abrir el desinstalador', danger: true, icon: 'trash',
+      });
+      if (!ok) return;
+      try { await busy(btn, () => call('app:uninstall')); } catch (er) { toastError(er); }
+    });
     pane.querySelector('#clear-cache').addEventListener('click', async (e) => {
       try { await busy(e.currentTarget, () => call('settings:clearCache')); toast('Caché limpiada.', { kind: 'success' }); PANES.storage(pane, app); } catch (er) { toastError(er); }
     });
@@ -535,6 +556,13 @@ const PANES = {
         <dl class="kv"><dt>Versión</dt><dd>${esc(info.version)}</dd><dt>Datos</dt><dd>${esc(info.dataDir)}</dd><dt>Configuración</dt><dd>${esc(info.configDir)}</dd><dt>Servidor</dt><dd>${esc(info.apiBase || 'sin configurar')}</dd></dl>
       </div>
       <div class="settings__section">
+        <h3>¿Tienes algún problema?</h3>
+        <p class="field__hint">El launcher va apuntando lo que hace y los errores que encuentra. Si algo te falla, abre la carpeta y envía el archivo <code>launcher.log</code> al equipo de Viciont Studios.</p>
+        <div class="field__row">
+          <button class="btn btn--sm" type="button" id="about-logs">${icon('terminal')}Abrir los registros del launcher</button>
+        </div>
+      </div>
+      <div class="settings__section">
         <h3>Privacidad y seguridad</h3>
         <ul class="plain-list">
           <li><b>Tu contraseña de Microsoft</b> solo se escribe en la página oficial de Microsoft (igual que en Modrinth o el launcher oficial). El launcher nunca la ve ni la guarda.</li>
@@ -553,5 +581,6 @@ const PANES = {
         Fuentes: Bebas Neue, Chakra Petch y Share Tech Mono (SIL Open Font License). Java: runtime oficial de Mojang / Eclipse Temurin.</p>
       </div>`;
     pane.querySelectorAll('[data-link]').forEach((b) => b.addEventListener('click', () => call('app:openExternal', b.dataset.link)));
+    pane.querySelector('#about-logs').addEventListener('click', () => call('app:openFolder', 'logs').catch(toastError));
   },
 };

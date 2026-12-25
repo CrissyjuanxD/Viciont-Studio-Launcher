@@ -256,6 +256,7 @@ let startBox = null;
 let installBox = null;
 let blockedShown = null;
 let booted = false;
+let bootFx = null;
 let notified = null;
 
 function notifyUpdate() {
@@ -322,6 +323,7 @@ function paintStartUpdate() {
   }
   const show = !u.skipped && (u.status === 'downloading' || u.status === 'ready');
   if (show) {
+    bootFx?.cut();
     startBox ||= startUpdateScreen();
     startBox.paint(u);
     return;
@@ -517,7 +519,7 @@ const setZoom = (s) => document.documentElement.style.setProperty('--zoom', s.zo
 on('settings', setZoom);
 
 async function boot() {
-  const bootFx = bootScreen();
+  bootFx = bootScreen();
   hydrateIcons(document);
   initIdle();
   tooltips = initTooltips();
@@ -542,6 +544,7 @@ async function boot() {
     toastError(e);
   }
   app.bg = createBackground($('bg'));
+  if (bootFx.covers) app.bg.setPaused(true);
   startGlitchBursts();
   paintTitlebar();
 
@@ -585,7 +588,8 @@ async function boot() {
 
   if (!state.accounts.active) showLogin();
   else showShell();
-  bootFx.done();
+  await bootFx.done();
+  if (bootFx.covers) app.bg.setPaused(false);
   booted = true;
   paintStartUpdate();
   if (state.info?.credentialsPersistent === false && state.accounts.active) {

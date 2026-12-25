@@ -458,9 +458,6 @@
 .settings__section:last-child { border-bottom: 0; }
 .settings__section h3 { font: 400 1.5rem/1 var(--font-display); letter-spacing: 0.05em; text-transform: uppercase; color: #f0abfc; }
 .settings__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.mem-bar { position: relative; height: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
-.mem-bar span { position: absolute; inset: 0 auto 0 0; background: var(--grad); box-shadow: 0 0 12px var(--pink-hot); }
-.mem-bar span.min { background: rgba(255, 255, 255, 0.25); box-shadow: none; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 0.86rem; }
 .kv dt { color: var(--muted); }
 .kv dd { color: var(--text); font-family: var(--font-mono); word-break: break-all; }

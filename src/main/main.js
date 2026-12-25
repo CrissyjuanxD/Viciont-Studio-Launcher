@@ -114,6 +114,8 @@ function start() {
   let quitting = false;
   let closeAsked = false;
   let hiddenForGame = false;
+  let uninstalling = false;
+  let introPlayed = false;
   const stateFile = paths.configFile('window.json');
 
   const send = (type, data) => {
@@ -140,6 +142,13 @@ function start() {
     send('settings', out);
   }
 
+  function introQuery() {
+    const s = settings.get();
+    const full = !introPlayed && s.intro === 'full' && s.effects !== 'minimal';
+    introPlayed = true;
+    return full ? `?intro=full${s.introSound ? '&sound=1' : ''}` : '';
+  }
+
   async function createWindow() {
     const saved = await readJson(stateFile, {});
     const zoom = settings.get().zoom / 100;
@@ -151,7 +160,7 @@ function start() {
       show: false,
       backgroundColor: '#06020c',
       title: `${APP_NAME} ${VERSION}`,
-      icon: path.join(RENDERER, 'img', 'icon.png'),
+      ...(process.platform === 'win32' && app.isPackaged ? {} : { icon: path.join(RENDERER, 'img', 'icon.png') }),
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { trafficLightPosition: lights(zoom) }
@@ -223,7 +232,7 @@ function start() {
     win.on('blur', () => send('focus', false));
     win.on('minimize', () => send('visibility', 'minimized'));
     win.on('restore', () => send('visibility', 'visible'));
-    await win.loadURL('vsl://app/index.html');
+    await win.loadURL(`vsl://app/index.html${introQuery()}`);
   }
 
   function saveWindowState() {
@@ -403,6 +412,12 @@ function start() {
   const on = (name, fn) => { handlers[name] = fn; };
   const parentWin = () => (win && !win.isDestroyed() ? win : undefined);
 
+  const uninstaller = () => {
+    if (process.platform !== 'win32' || !app.isPackaged) return null;
+    const file = path.join(path.dirname(process.execPath), `Uninstall ${path.basename(process.execPath)}`);
+    return fs.existsSync(file) ? file : null;
+  };
+
   let updateNotice = justUpdated;
   on('app:info', () => {
     const notice = updateNotice;
@@ -411,7 +426,7 @@ function start() {
       name: APP_NAME, version: VERSION, dev: isDev, platform: process.platform, totalMB, recommendedMax: recommendedMax(), credentialsPersistent: credentialsPersistent(),
       dataDir: dataRoot, configDir: paths.CONFIG_ROOT, backend: backend.configured(), apiBase: backend.base(),
       news: backend.news(), admin: admin.quickStatus(), update: updater.state, justUpdated: notice, defaultJvm: DEFAULT_JVM,
-      discord: { available: Boolean(backend.discordClientId()) }, site: backend.siteUrl(),
+      discord: { available: Boolean(backend.discordClientId()) }, site: backend.siteUrl(), uninstaller: Boolean(uninstaller()),
       loaders: Object.fromEntries(Object.entries(LOADERS).map(([k, v]) => [k, v.name])),
     };
   });
@@ -435,6 +450,19 @@ function start() {
     if (!target) throw new Error('Carpeta no válida');
     await fsp.mkdir(target, { recursive: true });
     return shell.openPath(target);
+  });
+  on('app:uninstall', async () => {
+    const file = uninstaller();
+    if (!file) throw new Error('No se encontró el desinstalador. Puedes quitar el launcher desde Configuración de Windows → Aplicaciones.');
+    if (instances.busy() || admin.tasks.size) throw new Error('Espera a que terminen las descargas antes de desinstalar el launcher.');
+    if (instances.anyRunning()) throw new Error('Cierra el juego antes de desinstalar el launcher.');
+    const failed = await shell.openPath(file);
+    if (failed) throw new Error(`Windows no dejó abrir el desinstalador: ${failed}`);
+    log.info('Se abrió el desinstalador desde Ajustes');
+    uninstalling = true;
+    quitting = true;
+    setTimeout(() => app.quit(), 400);
+    return true;
   });
   on('app:copy', (text) => { clipboard.writeText(String(text).slice(0, 12 * 1024 * 1024)); return true; });
   on('app:saveText', async (name, text) => {
@@ -501,7 +529,7 @@ function start() {
 
   on('settings:get', () => settings.get());
   on('settings:set', (patch) => {
-    const allowed = ['memory', 'jvmArgs', 'resolution', 'javaPaths', 'onLaunch', 'reopenOnExit', 'concurrency', 'effects', 'zoom', 'hardwareAcceleration', 'autoUpdate', 'discordRpc', 'discordHidePrivate'];
+    const allowed = ['memory', 'jvmArgs', 'resolution', 'javaPaths', 'onLaunch', 'reopenOnExit', 'concurrency', 'effects', 'intro', 'introSound', 'zoom', 'hardwareAcceleration', 'autoUpdate', 'discordRpc', 'discordHidePrivate'];
     if (isDev) allowed.push('apiBase');
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
     if (clean.javaPaths) {
@@ -808,7 +836,7 @@ function start() {
       }
       return;
     }
-    const pending = updater.installOnQuit();
+    const pending = uninstalling ? null : updater.installOnQuit();
     if (pending) {
       e.preventDefault();
       quitting = true;
@@ -865,7 +893,7 @@ function start() {
       "form-action 'none'",
       "frame-ancestors 'none'",
     ].join('; ');
-    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon' };
+    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon', '.ogg': 'audio/ogg' };
     protocol.handle('vsl', async (req) => {
       const u = new URL(req.url);
       if (u.host !== 'app') return new Response('not found', { status: 404 });

@@ -4,11 +4,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 proj = sys.argv[1]
 build = os.path.join(proj, 'build')
 img_dir = os.path.join(proj, 'src', 'renderer', 'img')
-icon = Image.open(os.path.join(build, 'icon.png')).convert('RGBA')
-
-icon.save(os.path.join(build, 'icon.ico'), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-icon.resize((256, 256), Image.LANCZOS).save(os.path.join(img_dir, 'icon.png'))
-icon.resize((32, 32), Image.LANCZOS).save(os.path.join(img_dir, 'favicon.png'))
 
 emblem = Image.open(os.path.join(img_dir, 'emblem.webp')).convert('RGBA')
 logo = Image.open(os.path.join(img_dir, 'logo-full.webp')).convert('RGBA')
