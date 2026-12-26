@@ -59,12 +59,13 @@ function trapFocus(e, dialog) {
 
 export const anyModalOpen = () => stack.length > 0;
 
-export function confirm({ title, text = '', html = '', icon: ic = 'alert', danger = false, ok = 'Aceptar', cancel = 'Cancelar', buttons, extra = '' } = {}) {
+export function confirm({ title, text = '', html = '', icon: ic = 'alert', danger = false, ok = 'Aceptar', cancel = 'Cancelar', buttons, extra = '', safe = false } = {}) {
   return new Promise((resolve) => {
     const btns = buttons || [
-      ...(cancel ? [{ label: cancel, value: false, kind: 'ghost' }] : []),
+      ...(cancel ? [{ label: cancel, value: false, kind: safe ? 'primary' : 'ghost' }] : []),
       { label: ok, value: true, kind: danger ? 'danger' : 'primary' },
     ];
+    const focus = safe ? 0 : btns.length - 1;
     const m = modal({
       size: 'sm',
       html: `
@@ -75,7 +76,7 @@ export function confirm({ title, text = '', html = '', icon: ic = 'alert', dange
           ${html ? `<div class="confirm__text">${html}</div>` : ''}
           ${extra ? `<div class="confirm__extra">${extra}</div>` : ''}
           <div class="modal__actions">
-            ${btns.map((b, i) => `<button class="btn btn--${b.kind || 'ghost'}" data-i="${i}" type="button" ${i === btns.length - 1 ? 'autofocus' : ''}>${esc(b.label)}</button>`).join('')}
+            ${btns.map((b, i) => `<button class="btn btn--${b.kind || 'ghost'}" data-i="${i}" type="button" ${i === focus ? 'autofocus' : ''}>${esc(b.label)}</button>`).join('')}
           </div>
         </div>`,
       onClose: (r) => resolve(r ?? (buttons ? null : false)),

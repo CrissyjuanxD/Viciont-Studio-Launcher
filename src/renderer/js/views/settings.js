@@ -317,7 +317,7 @@ const PANES = {
       const ok = await confirm({
         title: '¿Desinstalar el launcher?',
         text: 'El launcher se cerrará y se abrirá su desinstalador. Ahí eliges si conservas tus instancias y mundos o si lo borras todo.',
-        ok: 'Abrir el desinstalador', danger: true, icon: 'trash',
+        ok: 'Abrir el desinstalador', danger: true, icon: 'trash', safe: true,
       });
       if (!ok) return;
       try { await busy(btn, () => call('app:uninstall')); } catch (er) { toastError(er); }

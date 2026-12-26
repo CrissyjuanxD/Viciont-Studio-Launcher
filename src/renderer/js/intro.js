@@ -1,15 +1,9 @@
-import { scramble } from './fx.js';
+import { LENGTH, OUT } from './intro-scene.js';
 
-const LENGTH = 3000;
-const NAME_AT = 1500;
-const OUT = 900;
-const OUT_FAST = 480;
-const VOLUME = 0.4;
-const LOGO = 'img/emblem.webp';
+const FAST = 1.8;
+const VOLUME = 0.45;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const rand = (a, b) => a + Math.random() * (b - a);
-const side = () => (Math.random() > 0.5 ? 1 : -1);
 
 function player(on) {
   if (!on) return { ready: Promise.resolve(), play() {}, fade() {}, close() {} };
@@ -52,65 +46,47 @@ function player(on) {
   };
 }
 
-function markup() {
-  const slices = Array.from({ length: 12 }, (_, i) => {
-    const vars = [0, 1, 2, 3, 4].map((n) => `--x${n}:${(side() * rand(n === 3 ? 6 : 16, n === 3 ? 18 : 74)).toFixed(0)}%`).join(';');
-    return `<i class="intro__slice" style="--i:${i};${vars};--o:${(side() * rand(60, 220)).toFixed(0)}%"></i>`;
-  }).join('');
-  const cuts = Array.from({ length: 11 }, (_, i) => `<i class="intro__cut" style="--i:${i};--to:${i % 2 ? 103 : -103}%;--d:${(rand(0, 190)).toFixed(0)}ms"></i>`).join('');
-  const bars = Array.from({ length: 9 }, () => `<i class="intro__tear" style="top:${rand(2, 94).toFixed(1)}%;height:${rand(0.6, 7).toFixed(1)}%;--x:${(side() * rand(12, 60)).toFixed(0)}%;--at:${[420, 620, 860, 1080, 1290, 1450][(Math.random() * 6) | 0]}ms"></i>`).join('');
-  return `
-    <div class="intro">
-      <div class="intro__cuts">${cuts}</div>
-      <div class="intro__glow"></div>
-      <div class="intro__noise"></div>
-      <div class="intro__beam"></div>
-      <div class="intro__stage">
-        <div class="intro__mark">
-          <i class="intro__ring"></i><i class="intro__ring intro__ring--b"></i>
-          <div class="intro__logo">
-            <i class="intro__ghost intro__ghost--a"></i>
-            <i class="intro__ghost intro__ghost--b"></i>
-            ${slices}
-          </div>
-        </div>
-        <p class="intro__name" data-text="VICIONT STUDIOS"><span></span></p>
-        <p class="intro__sub mono">LAUNCHER</p>
-        <div class="intro__bar"><span></span></div>
-      </div>
-      <div class="intro__tears">${bars}</div>
-      <div class="intro__lines"></div>
-      <div class="intro__flash"></div>
-      <button class="intro__skip" type="button"><kbd>Enter</kbd>Saltar</button>
-    </div>`;
+function stage(canvas) {
+  let worker = null;
+  const size = () => ({ w: canvas.clientWidth, h: canvas.clientHeight, dpr: window.devicePixelRatio || 1 });
+  const send = (msg, transfer) => worker?.postMessage(msg, transfer || []);
+  const onResize = () => send({ type: 'resize', ...size() });
+  const ready = new Promise((resolve) => {
+    try {
+      worker = window.introWorker;
+      worker.onmessage = (e) => resolve(e.data === 'ready');
+      worker.onerror = () => resolve(false);
+      const canvasOut = canvas.transferControlToOffscreen();
+      send({ type: 'init', canvas: canvasOut, ...size() }, [canvasOut]);
+    } catch { resolve(false); }
+  });
+  window.addEventListener('resize', onResize);
+  return {
+    ready,
+    send,
+    close() { window.removeEventListener('resize', onResize); worker?.terminate(); },
+  };
 }
 
 export function playIntro(el) {
   const html = document.documentElement;
   const audio = player(new URLSearchParams(location.search).get('sound') === '1');
-  el.innerHTML = markup();
+  el.innerHTML = '<div class="intro"><canvas class="intro__scene"></canvas><button class="intro__skip" type="button"><kbd>Enter</kbd>Saltar</button></div>';
   const root = el.firstElementChild;
-  const logo = new Image();
-  logo.src = LOGO;
+  const scene = stage(root.firstElementChild);
 
   let skipped = false;
-  let muted = false;
-  let started = false;
+  let playing = false;
   let release;
   const ended = new Promise((r) => { release = r; });
 
   const start = async () => {
-    await Promise.race([Promise.all([logo.decode().catch(() => {}), audio.ready, document.fonts.load("40px 'Bebas Neue'").catch(() => {})]), wait(700)]);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    started = true;
-    if (skipped) { release(); return; }
+    const [ok] = await Promise.all([Promise.race([scene.ready, wait(2500).then(() => false)]), Promise.race([audio.ready, wait(900)])]);
+    if (!ok || skipped) { release(); return; }
+    playing = true;
     root.classList.add('is-on');
+    scene.send({ type: 'start' });
     audio.play('intro');
-    const name = root.querySelector('.intro__name');
-    setTimeout(() => {
-      name.classList.add('on');
-      scramble(name.firstElementChild, name.dataset.text, { duration: 620 });
-    }, NAME_AT);
     setTimeout(release, LENGTH);
   };
   start();
@@ -118,9 +94,8 @@ export function playIntro(el) {
   const skip = () => {
     if (skipped) return;
     skipped = true;
-    root.classList.add('is-skipped');
     audio.fade(0.18);
-    if (started) release();
+    release();
   };
   const onKey = (e) => {
     if (e.key !== 'Enter' || e.repeat || document.querySelector('.modal, .updating')) return;
@@ -133,18 +108,19 @@ export function playIntro(el) {
 
   return {
     covers: true,
-    cut() { muted = true; skip(); },
+    cut: skip,
     async done() {
       await ended;
       window.removeEventListener('keydown', onKey, true);
-      const time = skipped ? OUT_FAST : OUT;
+      if (playing) scene.send({ type: 'leave', speed: skipped ? FAST : 1 });
       root.classList.add('is-out');
-      html.classList.add('is-entering');
-      if (!skipped && !muted) audio.play('intro-out');
+      root.classList.toggle('is-plain', !playing);
+      if (playing && !skipped) audio.play('intro-out');
       setTimeout(() => {
         el.remove();
-        html.classList.remove('has-intro', 'is-entering');
-      }, time);
+        scene.close();
+        html.classList.remove('has-intro');
+      }, playing ? OUT / (skipped ? FAST : 1) : 260);
       setTimeout(() => audio.close(), 2600);
     },
   };
