@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-26]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -69,6 +69,25 @@ jobs:
           Copy-Item "dist/Viciont-Studios-Launcher-Setup-$v.exe" "dist/Viciont-Studios-Launcher-Setup.exe"
           gh release upload $tag "dist/Viciont-Studios-Launcher-Setup.exe" --clobber
 
+  mac-anterior:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dejar la versión anterior de Mac en el enlace fijo hasta que esté la nueva
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          file="Viciont-Studios-Launcher-mac.dmg"
+          for prev in $(gh release list --exclude-drafts --exclude-pre-releases --limit 10 --json tagName --jq '.[].tagName'); do
+            if [ "$prev" = "$GITHUB_REF_NAME" ]; then continue; fi
+            if gh release download "$prev" --pattern "$file"; then
+              gh release upload "$GITHUB_REF_NAME" "$file"
+              break
+            fi
+          done
+
   mac:
     needs: release
     runs-on: macos-26
@@ -78,6 +97,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - name: Comprobar regresiones
+        run: npm test
       - run: npx electron-builder --mac --universal --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
