@@ -9,12 +9,7 @@ let speed = 1;
 
 const bitmap = async (name) => createImageBitmap(await (await fetch(new URL(`img/${name}.webp`, root))).blob());
 
-async function font(name, file) {
-  const face = new FontFace(name, `url(${new URL(`fonts/${file}.woff2`, root)})`);
-  self.fonts.add(await face.load());
-}
-
-const assets = Promise.all([bitmap('intro-v'), font('Bebas Neue', 'bebas-neue-400').catch(() => {}), font('Share Tech Mono', 'share-tech-mono-400').catch(() => {})]);
+const assets = Promise.all([bitmap('intro-v'), bitmap('intro-name')]);
 assets.catch(() => {});
 
 function frame() {
@@ -27,8 +22,8 @@ function frame() {
 self.onmessage = async ({ data }) => {
   if (data.type === 'init') {
     try {
-      const [v] = await assets;
-      scene = createScene(data.canvas.getContext('2d'), { v });
+      const [v, name] = await assets;
+      scene = createScene(data.canvas.getContext('2d'), { v, name });
       scene.resize(data.w, data.h, data.dpr);
       scene.draw(0);
       postMessage('ready');

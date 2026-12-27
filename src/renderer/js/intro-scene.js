@@ -4,13 +4,22 @@ export const OUT = 800;
 const PINK = '#ff2bd6';
 const BLUE = '#5b3dff';
 const TINTS = [[BLUE, -1], [PINK, 1]];
-const NAME_AT = 2.92;
 const KOALA_AT = 1;
 const SKIN = '#e5e5e5';
 const FAR = '#857d94';
 const FOLD = '#a8a3b3';
 const EYE = '#6b6b6b';
 const NOSE = '#17101f';
+
+const CLOCK = 24;
+const SHOT = [[2.708, 0], [2.75, -0.035], [2.792, 0.12], [2.833, 0.46], [2.875, 0.82], [2.917, 0.985], [2.958, 1.025], [3, 1.008], [3.042, 1]];
+const WORDS = [
+  { y: 45, h: 212, far: 800, color: '#ffffff', at: [617, 728, 778, 882, 932, 1040, 1153], w: [93, 27, 85, 26, 85, 95, 82], slide: [[2.75, 1], [2.792, 0.8], [2.833, 0.47], [2.875, 0.17], [2.917, 0.03], [2.958, -0.022], [3, -0.008], [3.042, 0]] },
+  { y: 293, h: 193, far: 1045, color: '#d9d9d9', at: [762, 855, 945, 1043, 1140, 1184, 1283], w: [76, 74, 76, 75, 23, 77, 75], slide: [[2.833, 1], [2.875, 0.82], [2.917, 0.5], [2.958, 0.2], [3, 0.045], [3.042, 0.02], [3.083, -0.012], [3.125, 0]] },
+];
+const MARK = [1248, 7, 50, 50];
+const NAME = [602, -3];
+const LIT = [[3.08, 0.9], [3.115, 0.25], [3.15, 1]];
 
 const HIP = [440, 400];
 const NECK = [428, 236];
@@ -20,28 +29,35 @@ const HEAD = { x: 412, y: 170, a: 99.5, b: 94, r: 8 };
 const EARS = [{ x: 327.6, y: 107, r: 54.2, bx: 366, by: 126 }, { x: 513.6, y: 131, r: 54.2, bx: 478, by: 140 }];
 const BODY = [[500, 214], [512, 229], [525, 247], [537, 268], [547, 291], [553, 316], [555.5, 340], [553, 364], [546, 387], [533, 410], [514, 430], [490, 446], [462, 455], [436, 456.5], [410, 454], [386, 444], [368, 424], [361, 400], [361, 376], [366, 356], [380, 337], [402, 323], [404, 300], [396, 262], [380, 236], [400, 200], [460, 196]];
 const CLIMB = [48.2, -87.6];
-const OUTWARD = [0.876, 0.482];
-const LOW = -1.3;
-const MID = -0.62;
 
-const RISE = [[0, LOW], [1.12, LOW], [1.52, LOW + 0.17, 'soft'], [1.6, LOW + 0.15], [1.88, MID + 0.03], [2, MID], [2.28, MID + 0.16, 'soft'], [2.36, MID + 0.145], [2.64, 0.03], [2.9, 0]];
-const EAR_LAG = [[0, 0], [1.58, 0], [1.7, -6], [1.92, 4], [2.1, 0], [2.34, 0], [2.46, -6], [2.7, 4], [2.9, -1], [3.1, 0]];
-const NEAR_HAND = [[LOW, MID, 1.12, 1.42], [MID, 0, 1.86, 2.16]];
-const FAR_HAND = [[LOW, MID, 1.32, 1.58], [MID, 0, 2.04, 2.3]];
-const NEAR_FOOT = [[LOW, MID, 1.6, 1.84], [MID, 0, 2.36, 2.6]];
-const FAR_FOOT = [[LOW, MID, 1.63, 1.87], [MID, 0, 2.39, 2.63]];
+const KOALA_CLOCK = 30;
+const STILL = 3.8;
+const MOVES = {
+  busy: [[1, 1], [2.48, 1], [2.62, 0.8], [2.74, 0.28], [2.86, 0]],
+  up: [[1, -1.62], [1.25, -1.76], [1.46, -1.44], [1.6, -1.37], [1.67, -1.39], [1.86, -0.52], [1.97, -0.6], [2.2, -0.45], [2.35, -0.41], [2.42, -0.43], [2.615, 0.08], [2.76, -0.02], [2.9, 0]],
+  away: [[1, 12], [1.26, 16], [1.48, 4], [1.62, 4], [1.73, 8], [1.88, -8], [2, -6], [2.2, -2], [2.34, 0], [2.46, 5], [2.62, -4], [2.86, 0]],
+  rot: [[1, 12], [1.26, 17], [1.48, 12], [1.6, 13], [1.71, 17], [1.87, 11], [1.99, 14], [2.2, 11], [2.34, 13], [2.46, 15], [2.63, 7], [2.78, 2], [2.93, -1.5], [3.1, 0]],
+  bend: [[1, -5], [1.26, 5], [1.48, -5], [1.62, -4], [1.74, 7], [1.87, 7], [2, 0], [2.2, -5], [2.34, -4], [2.47, 7], [2.62, 6], [2.8, 0]],
+  stretch: [[1, 1.05], [1.26, 0.98], [1.48, 1.09], [1.62, 1.08], [1.75, 0.99], [1.87, 0.95], [2, 1], [2.2, 1.08], [2.34, 1.07], [2.47, 0.99], [2.62, 0.95], [2.76, 1.01], [2.9, 1]],
+  head: [[1, 5], [1.28, 2], [1.5, 13], [1.65, 11], [1.78, 4], [1.92, 9], [2.03, 7], [2.22, 13], [2.36, 10], [2.5, 2], [2.65, 5], [2.8, 0], [2.95, -2.5], [3.12, 0]],
+  turn: [[1, -48], [2.48, -48], [2.64, -37], [2.92, 0]],
+  pitch: [[1, -14], [1.26, -20], [1.5, -18], [1.8, -9], [2, -12], [2.2, -18], [2.48, -9], [2.66, -3], [2.84, 3], [3.02, 0]],
+  ear: [[1, 0], [1.26, 3], [1.42, -4], [1.58, 1], [1.72, 3], [1.86, -7], [1.98, 4], [2.1, 0], [2.22, -3], [2.36, 1], [2.48, 3], [2.62, -7], [2.75, 4], [2.88, -3], [3, 3], [3.14, 0]],
+  lid: [[3.42, 1], [3.49, 0], [3.53, 0], [3.63, 1]],
+  hand: [[1, 274, 406], [1.27, 274, 406], [1.37, 290, 366], [1.47, 288, 322], [1.99, 288, 322], [2.09, 311, 294], [2.19, 312, 258], [2.47, 312, 258], [2.74, 305, 288]],
+  farHand: [[1, 308, 360], [1.46, 308, 360], [1.55, 334, 330], [1.64, 347, 293], [2.17, 347, 293], [2.26, 369, 262], [2.35, 382, 225], [2.5, 382, 225], [2.78, 352, 268]],
+  foot: [[1, 279, 608], [1.25, 271, 601], [1.46, 270, 599], [1.64, 270, 590], [1.75, 290, 538], [1.87, 314, 491], [2.42, 314, 491], [2.53, 306, 452], [2.68, 318, 420]],
+  farFoot: [[1, 323, 582], [1.25, 313, 576], [1.46, 312, 573], [1.67, 314, 564], [1.78, 326, 510], [1.9, 342, 469], [2.46, 342, 469], [2.58, 348, 438], [2.72, 366, 414]],
+};
 
 const V_GLITCH = [[0.1, 0.8, 1, 0.16], [0.16, 0, 0, 0], [0.2, 0.7, 0.85, 0.13], [0.24, 0, 0, 0], [0.3, 0.9, 0.7, -0.11], [0.36, 0.9, 0.3, -0.07], [0.41, 0, 0, 0], [0.5, 0.95, 0.55, 0.07], [0.55, 1, 0.05, 0.045], [0.61, 0, 0, 0], [0.67, 1, 0.32, -0.09], [0.73, 1, 0.16, 0.06], [0.79, 0.4, 0, 0.03], [0.84, 1, 0.26, 0.12], [0.9, 1, 0.08, -0.05], [0.945, 0, 0, 0], [0.98, 1, 0, 0.05], [1.04, 1, 0, 0.018], [1.1, 1, 0, 0]];
 const K_GLITCH = [[KOALA_AT, 0.85, 0.55, 0.2], [1.045, 0, 0, 0], [1.075, 1, 0.28, -0.12], [1.125, 1, 0.1, 0.06], [1.17, 1, 0, 0.02], [1.21, 1, 0, 0]];
-const ALL_GLITCH = [[0, 1, 0, 0], [1.7, 1, 0.1, 0.05], [1.735, 1, 0.05, -0.03], [1.77, 1, 0, 0], [2.9, 1, 0.16, 0.09], [2.95, 1, 0.34, -0.12], [3, 0.35, 0, 0.05], [3.03, 1, 0.13, 0.07], [3.08, 1, 0.05, -0.035], [3.13, 1, 0, 0.012], [3.17, 1, 0, 0], [3.7, 1, 0.03, 0.03], [3.735, 1, 0, -0.018], [3.77, 1, 0, 0]];
-const STREAKS = [[0.12, 2], [0.3, 3], [0.5, 2], [0.67, 3], [0.84, 2], [1, 2], [1.7, 1], [2.93, 3], [3.7, 1]];
-const NAME_GLITCH = [1, 0.62, 0.8, 0.34, 0.2, 0.3, 0.1, 0.04];
+const ALL_GLITCH = [[0, 1, 0, 0], [1.7, 1, 0.1, 0.05], [1.735, 1, 0.05, -0.03], [1.77, 1, 0, 0], [2.92, 1, 0.07, 0.05], [2.96, 1, 0, 0.03], [3, 1, 0.09, -0.06], [3.04, 1, 0, 0], [3.08, 1, 0.045, 0.045], [3.115, 1, 0, -0.018], [3.15, 1, 0, 0], [3.7, 1, 0.03, 0.03], [3.735, 1, 0, -0.018], [3.77, 1, 0, 0]];
+const STREAKS = [[0.12, 2], [0.3, 3], [0.5, 2], [0.67, 3], [0.84, 2], [1, 2], [1.7, 1], [3.08, 2], [3.7, 1]];
 
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const mix = (a, b, p) => a + (b - a) * p;
 const smooth = (p) => p * p * (3 - 2 * p);
-const soft = (p) => p * p * p * (p * (p * 6 - 15) + 10);
-const wave = (t, a, b) => Math.sin(Math.PI * clamp((t - a) / (b - a)));
 const rad = (a) => (a * Math.PI) / 180;
 const turn = ([x, y], a) => { const c = Math.cos(rad(a)); const s = Math.sin(rad(a)); return [x * c - y * s, x * s + y * c]; };
 
@@ -57,14 +73,32 @@ function random(seed) {
 
 const normal = (rnd) => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
 
-function track(keys, t) {
+function line(keys, t) {
   if (t <= keys[0][0]) return keys[0][1];
-  for (let i = 1; i < keys.length; i++) {
-    if (t > keys[i][0]) continue;
-    const p = (t - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]);
-    return mix(keys[i - 1][1], keys[i][1], keys[i][2] ? soft(p) : smooth(p));
-  }
+  for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) return mix(keys[i - 1][1], keys[i][1], (t - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]));
   return keys[keys.length - 1][1];
+}
+
+const beat = (t, clock = CLOCK) => Math.floor(t * clock + 0.01) / clock;
+
+function curve(keys, t) {
+  const n = keys.length - 1;
+  if (t <= keys[0][0]) return keys[0].slice(1);
+  if (t >= keys[n][0]) return keys[n].slice(1);
+  let i = 0;
+  while (keys[i + 1][0] < t) i++;
+  const h = (k) => keys[k + 1][0] - keys[k][0];
+  const p = (t - keys[i][0]) / h(i);
+  return keys[i].slice(1).map((a, c) => {
+    const rise = (k) => (keys[k + 1][c + 1] - keys[k][c + 1]) / h(k);
+    const slope = (k) => {
+      if (k <= 0 || k >= n || rise(k - 1) * rise(k) <= 0) return 0;
+      const [x, y] = [2 * h(k) + h(k - 1), h(k) + 2 * h(k - 1)];
+      return (x + y) / (x / rise(k - 1) + y / rise(k));
+    };
+    const b = keys[i + 1][c + 1];
+    return a + (b - a) * p * p * (3 - 2 * p) + h(i) * p * (1 - p) * (slope(i) * (1 - p) - slope(i + 1) * p);
+  });
 }
 
 function step(table, t) {
@@ -74,44 +108,9 @@ function step(table, t) {
   return { i, alpha, slices, ghost };
 }
 
-function reach(steps, t) {
-  let at = steps[0][0];
-  for (const [a, b, from, to] of steps) {
-    if (t >= to) { at = b; continue; }
-    if (t > from) { const p = (t - from) / (to - from); return [mix(a, b, soft(p)), Math.sin(Math.PI * p ** 0.85)]; }
-  }
-  return [at, 0];
-}
-
-function pose(t) {
-  const busy = 1 - soft(clamp((t - 2.24) / 0.7));
-  const look = soft(clamp((t - 2.44) / 0.6));
-  const up = track(RISE, t);
-  const hop = wave(t, 1.55, 1.92) + wave(t, 2.31, 2.68);
-  const arms = wave(t, 1.12, 1.62) + wave(t, 1.86, 2.36);
-  const sway = wave(t, 1.12, 1.42) - wave(t, 1.32, 1.58) + wave(t, 1.86, 2.16) - wave(t, 2.04, 2.3);
-  const grab = (steps, x, y, inside, out) => {
-    const [at, lift] = reach(steps, t);
-    const n = inside * busy + out * lift;
-    return [x + CLIMB[0] * at + OUTWARD[0] * n, y + CLIMB[1] * at + OUTWARD[1] * n];
-  };
-  const p = {
-    busy,
-    x: CLIMB[0] * up + 24 * busy + 9 * hop,
-    y: CLIMB[1] * up + 6 * busy,
-    rot: 15 * busy + 5 * hop + 1.6 * sway * busy,
-    bend: (7 * hop - 5 * arms) * busy,
-    stretch: 1 + 0.03 * arms * busy - 0.035 * hop * busy + 0.004 * Math.sin((t - 2.95) * 2.3) * clamp((t - 2.95) / 0.4),
-    head: mix(9 - 5 * arms + 4 * hop, 0, look),
-    turn: mix(-64, 0, look),
-    pitch: mix(-14 - 6 * arms, 0, look),
-    lid: t < 3.7 ? 1 - wave(t, 3.44, 3.66) ** 0.7 : 1,
-    ear: track(EAR_LAG, t) + 2.2 * sway * busy,
-    hand: grab(NEAR_HAND, 305, 288, 34, 30),
-    foot: grab(NEAR_FOOT, 318, 420, 34, 22),
-    farHand: grab(FAR_HAND, 352, 268, 6, 34),
-    farFoot: grab(FAR_FOOT, 366, 414, 4, 22),
-  };
+function pose(cel) {
+  const { busy, up, away } = cel;
+  const p = { ...cel, x: CLIMB[0] * up + away, y: CLIMB[1] * up + 6 * busy };
   p.at = ([x, y]) => {
     const dx = x - HIP[0];
     const dy = y - HIP[1];
@@ -120,7 +119,7 @@ function pose(t) {
     return [q[0] + HIP[0] + p.x, q[1] + HIP[1] + p.y];
   };
   const neck = p.at(NECK);
-  const shift = turn([mix(16, 0, look), mix(4, 0, look) + 5 * hop * busy], p.rot);
+  const shift = turn([16 * busy, 4 * busy], p.rot);
   p.neck = [neck[0] + shift[0], neck[1] + shift[1]];
   return p;
 }
@@ -182,12 +181,12 @@ function headPaths(p) {
   return { base, paths: [...paths, skull] };
 }
 
-function shapes(t) {
-  const p = pose(t);
+function shapes(cel) {
+  const p = pose(cel);
   const bend = clamp(p.busy * 1.35);
   const body = bodyPath(p);
-  const leg = limbPath(p.at(LEG), p.foot, 134, 1, mix(22, 31, clamp(p.busy * 2)), 21.3, bend);
-  const arm = limbPath(p.at(SHOULDER), p.hand, 148, -1, 21.4, 21.4, bend);
+  const leg = limbPath(p.at(LEG), p.foot, 134, 1, mix(22, 26, clamp(p.busy * 2)), 21.3, bend);
+  const arm = limbPath(p.at(SHOULDER), p.hand, 174, -1, 21.4, 21.4, bend);
   const head = headPaths(p);
   return { p, bend, body, leg, arm, head };
 }
@@ -218,34 +217,38 @@ function drawFace(g, { p, head }) {
 
 function drawKoala(g, s) {
   fillKoala(g, s, SKIN);
-  const fold = clamp(s.p.busy * 1.6);
-  if (fold > 0.01) {
+  const { p } = s;
+  const fold = clamp(p.busy * 1.6);
+  const limb = (paths, root, r, dy) => {
+    if (fold <= 0.01) return;
     g.save();
     g.clip(s.body);
     g.lineWidth = 4.4;
     g.strokeStyle = FOLD;
     g.fillStyle = SKIN;
-    for (const [paths, root, r, dy] of [[s.leg, LEG, 37, -4], [s.arm, SHOULDER, 27, 2], [s.head.paths]]) {
-      g.globalAlpha = fold;
-      for (const path of paths) g.stroke(path);
-      g.globalAlpha = 1;
-      for (const path of paths) g.fill(path);
-      if (!root) continue;
-      const at = s.p.at(root);
-      const off = turn([8, dy], s.p.rot);
+    g.globalAlpha = fold;
+    for (const path of paths) g.stroke(path);
+    g.globalAlpha = 1;
+    for (const path of paths) g.fill(path);
+    if (root) {
+      const at = p.at(root);
+      const off = turn([8, dy], p.rot);
       g.beginPath();
       g.arc(at[0] + off[0], at[1] + off[1], r, 0, 7);
       g.fill();
     }
     g.restore();
-  }
+  };
+  limb(s.leg, LEG, 33, -4);
+  limb(s.arm, SHOULDER, 27, 2);
+  limb(s.head.paths);
   drawFace(g, s);
 }
 
 function drawFar(g, { p, bend }) {
   if (p.busy <= 0.004) return;
   g.fillStyle = FAR;
-  for (const path of [...limbPath(p.at([438, 290]), p.farHand, 158, -1, 22, 20, bend), ...limbPath(p.at([446, 424]), p.farFoot, 140, 1, 27, 20.5, bend)]) g.fill(path);
+  for (const path of [...limbPath(p.at([438, 290]), p.farHand, 172, -1, 22, 20, bend), ...limbPath(p.at([446, 424]), p.farFoot, 140, 1, 27, 20.5, bend)]) g.fill(path);
 }
 
 const sheet = (w, h) => { const c = new OffscreenCanvas(Math.max(1, w), Math.max(1, h)); return { c, g: c.getContext('2d') }; };
@@ -259,9 +262,31 @@ function tinted(image, color) {
   return c;
 }
 
-export function createScene(ctx, { v }) {
+const drawings = new Map();
+function drawing(t) {
+  const at = Math.max(KOALA_AT, Math.min(STILL, beat(t, KOALA_CLOCK)));
+  if (!drawings.has(at)) {
+    if (drawings.size > 8) drawings.delete(drawings.keys().next().value);
+    drawings.set(at, shapes(Object.fromEntries(Object.entries(MOVES).map(([key, keys]) => { const q = curve(keys, at); return [key, q.length > 1 ? q : q[0]]; }))));
+  }
+  return drawings.get(at);
+}
+const rush = (t) => clamp((Math.abs(curve(MOVES.up, t)[0] - curve(MOVES.up, t - 0.04)[0]) - 0.07) / 0.1);
+
+function edge(g) {
+  g.beginPath();
+  g.moveTo(626, -100);
+  g.lineTo(247, 560);
+  g.lineTo(3000, 560);
+  g.lineTo(3000, -100);
+  g.closePath();
+  g.clip();
+}
+
+export function createScene(ctx, { v, name }) {
   const main = ctx.canvas;
   const tints = { [BLUE]: tinted(v, BLUE), [PINK]: tinted(v, PINK) };
+  const names = Object.fromEntries([BLUE, PINK, ...WORDS.map((w) => w.color)].map((c) => [c, tinted(name, c)]));
   let W = 1;
   let H = 1;
   let S = 1;
@@ -272,26 +297,10 @@ export function createScene(ctx, { v }) {
   let back;
   let grain;
   let lines;
-  let words;
+  let glow;
+  let halo;
 
   const clear = (s) => { s.g.setTransform(1, 0, 0, 1, 0, 0); s.g.globalAlpha = 1; s.g.globalCompositeOperation = 'source-over'; s.g.clearRect(0, 0, W, H); };
-
-  function wordSheet(text, size, track, family, y, colors) {
-    const height = Math.ceil(size * 1.5 * S);
-    const first = Math.round(H / 2 + (y - 335 - size * 1.15) * S);
-    const made = {};
-    for (const color of colors) {
-      const s = sheet(W, height);
-      s.g.font = `${size * S}px '${family}'`;
-      s.g.fillStyle = color;
-      s.g.textBaseline = 'alphabetic';
-      const widths = [...text].map((ch) => s.g.measureText(ch).width);
-      let x = W / 2 - (widths.reduce((a, b) => a + b, 0) + track * S * (text.length - 1)) / 2;
-      [...text].forEach((ch, i) => { s.g.fillText(ch, x, H / 2 + (y - 335) * S - first); x += widths[i] + track * S; });
-      made[color] = s.c;
-    }
-    return { made, first, height, color: colors[2] };
-  }
 
   function resize(w, h, dpr = 1) {
     W = Math.max(1, Math.round(w * dpr));
@@ -319,19 +328,43 @@ export function createScene(ctx, { v }) {
     line.g.fillStyle = 'rgba(0, 0, 0, 0.045)';
     line.g.fillRect(0, 0, 1, cell);
     lines = ctx.createPattern(line.c, 'repeat');
-    words = [
-      wordSheet('VICIONT STUDIOS', 60, 10.4, 'Bebas Neue', 549, [BLUE, PINK, '#ffffff']),
-      wordSheet('LAUNCHER', 17.1, 16.5, 'Share Tech Mono', 588, [BLUE, PINK, '#f0abfc']),
-    ];
+    glow = sheet(W, H);
+    halo = sheet(W, H);
+    clear(layer);
+    camera(layer.g, 3.5);
+    drawWord(layer.g, WORDS[0], 3.5, WORDS[0].color);
+    clear(top);
+    camera(top.g, 3.5);
+    fillKoala(top.g, drawing(STILL), '#ffffff');
+    const z = S * 0.68;
+    for (const [to, from, list] of [[glow, layer, [[7, 0.42], [26, 0.42], [70, 0.3]]], [halo, top, [[5, 0.3], [16, 0.34]]]]) for (const [r, a] of list) { to.g.filter = `blur(${r * z}px)`; to.g.globalAlpha = a; to.g.drawImage(from.c, 0, 0); }
   }
 
   function camera(g, t, dx = 0, skew = 0) {
-    const q = soft(clamp((t - 1) / 2));
-    const z = mix(0.9, 0.775, q) * (1 + 0.01 * clamp(t)) * (1 + 0.014 * clamp((t - 3) / 1)) * S;
+    const q = line(SHOT, beat(t));
+    const hit = t >= 3.08 && t < 3.15 ? (t < 3.115 ? 1.018 : 1.006) : 1;
+    const z = mix(0.9 * (1 + 0.01 * clamp(t)), 0.68, q) * hit * S;
     g.setTransform(1, 0, skew, 1, dx - skew * H * 0.42, 0);
-    g.translate(W / 2, H / 2 + mix(-24, -56, q) * S);
+    g.translate(W / 2, H / 2 + mix(-24, 0, q) * S);
     g.scale(z, z);
-    g.translate(-mix(318, 298, q), -mix(286, 257, q));
+    g.translate(-mix(318, 681, q), -mix(286, 258, q));
+  }
+
+  function drawWord(g, word, t, color) {
+    const n = word.at.length;
+    for (let i = 0; i < n; i++) {
+      const r = line(word.slide, t - (n - 1 - i) * 0.004);
+      if (r < 1) g.drawImage(names[color], (word.at[i] - 3 - NAME[0]) * 2, (word.y - NAME[1]) * 2, (word.w[i] + 6) * 2, word.h * 2, word.at[i] - 3 - r * word.far, word.y, word.w[i] + 6, word.h);
+    }
+  }
+
+  function drawName(g, t, color) {
+    if (t <= 2.75) return;
+    g.save();
+    edge(g);
+    for (const word of WORDS) drawWord(g, word, t, color || word.color);
+    if (t >= 3.15) g.drawImage(names[color || '#ffffff'], (MARK[0] - NAME[0]) * 2, (MARK[1] - NAME[1]) * 2, MARK[2] * 2, MARK[3] * 2, ...MARK);
+    g.restore();
   }
 
   const drawV = (g, image) => g.drawImage(image, 0, 0, 596, 514);
@@ -358,11 +391,12 @@ export function createScene(ctx, { v }) {
     g.globalAlpha = 1;
   }
 
-  function ghost(g, t, amount, alpha, withV, koala, skew = 0) {
+  function ghost(g, t, amount, alpha, withV, koala, skew = 0, named = false) {
     for (const [color, side] of TINTS) {
       clear(veil);
       camera(veil.g, t, side * amount * 400 * S, side * skew);
       if (withV) drawV(veil.g, tints[color]);
+      if (named) drawName(veil.g, beat(t), color);
       if (koala) fillKoala(veil.g, koala, color);
       g.globalCompositeOperation = 'screen';
       g.globalAlpha = alpha;
@@ -370,6 +404,24 @@ export function createScene(ctx, { v }) {
     }
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
+  }
+
+  function shade(g, t, alpha, paint) {
+    clear(veil);
+    camera(veil.g, t);
+    paint(veil.g);
+    g.globalCompositeOperation = 'screen';
+    g.globalAlpha = alpha;
+    g.drawImage(veil.c, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+  }
+
+  function flat(image, alpha) {
+    top.g.setTransform(1, 0, 0, 1, 0, 0);
+    top.g.globalAlpha = alpha;
+    top.g.drawImage(image, 0, 0);
+    top.g.globalAlpha = 1;
   }
 
   function streaks(g, t) {
@@ -393,33 +445,6 @@ export function createScene(ctx, { v }) {
       }
     });
     g.globalCompositeOperation = 'source-over';
-  }
-
-  function title(g, t, out, tick, fade) {
-    const d = t - NAME_AT;
-    if (d < 0) return;
-    const n = Math.floor(d * 22);
-    let q = NAME_GLITCH[n] || 0;
-    let seed = 40 + n;
-    if (tick >= 0) { q = 0.25 + 2.2 * out; seed = 140 + tick; }
-    const alpha = (n === 1 ? 0 : 1) * fade;
-    if (!alpha) return;
-    words.forEach((word, i) => {
-      if (i && (d <= 0.26 || (d > 0.3 && d < 0.34))) return;
-      const rnd = random(seed + i * 17);
-      const rows = q ? bands(rnd, 3, 17, 0, word.height).map(([y, h]) => [y, h, normal(rnd) * 62 * q * S, rnd() >= 0.45 * Math.min(1, q)]) : [[0, word.height, 0, true]];
-      const split = q > 0.02 ? 14 * q : d > 0.78 && d < 0.85 ? 4 : 0;
-      const put = (color, dx) => { for (const [y, h, x, on] of rows) if (on) g.drawImage(word.made[color], 0, y, W, h, x + dx, word.first + y, W, h); };
-      if (split) {
-        g.globalCompositeOperation = 'screen';
-        g.globalAlpha = 0.95 * alpha;
-        for (const [color, side] of TINTS) put(color, side * split * S);
-        g.globalCompositeOperation = 'source-over';
-      }
-      g.globalAlpha = alpha;
-      put(word.color, 0);
-      g.globalAlpha = 1;
-    });
   }
 
   function scene(g, t, e) {
@@ -446,23 +471,16 @@ export function createScene(ctx, { v }) {
       all.ghost = 0.05 + 0.75 * out;
       all.alpha = 1 - smooth(clamp((e - 0.12) / 0.36));
     }
-    const koala = t >= KOALA_AT ? shapes(t) : null;
+    const koala = t < KOALA_AT ? null : drawing(t);
+    const fast = koala && t < 2.8 ? rush(t) : 0;
+    const now = beat(t);
+    const lit = LIT.reduce((a, [at, b]) => (t >= at ? b : a), 0);
     if (vg.alpha && vg.ghost) ghost(g, t, vg.ghost, 0.85, true, null, ((vg.i % 3) - 1) * 0.1);
     if (koala) {
       if (kg.alpha && kg.ghost) ghost(g, t, kg.ghost, 0.9, false, koala);
-      if (all.ghost && all.alpha) ghost(g, t, all.ghost, 0.85 * all.alpha, true, koala);
-      else if (t > 1.12 && t < 2.96) {
-        for (const [color, lag] of [[BLUE, 0.085], [PINK, 0.045]]) {
-          clear(veil);
-          camera(veil.g, t);
-          fillKoala(veil.g, shapes(t - lag), color);
-          g.globalCompositeOperation = 'screen';
-          g.globalAlpha = 0.85;
-          g.drawImage(veil.c, 0, 0);
-          g.globalCompositeOperation = 'source-over';
-          g.globalAlpha = 1;
-        }
-      }
+      if (all.ghost && all.alpha) ghost(g, t, all.ghost, 0.85 * all.alpha, true, koala, 0, true);
+      else if (fast) for (const [color, back] of [[BLUE, 0.075], [PINK, 0.04]]) shade(g, t, 0.8 * fast, (c) => fillKoala(c, drawing(t - back), color));
+      if (t > 2.75 && t < 3.08) for (const [color, back] of [[BLUE, 1.6], [PINK, 0.8]]) shade(g, t, 0.85, (c) => drawName(c, now - back / CLOCK, color));
     }
 
     clear(top);
@@ -476,12 +494,13 @@ export function createScene(ctx, { v }) {
     };
     top.g.imageSmoothingQuality = 'high';
     layer.g.imageSmoothingQuality = 'high';
+    if (lit) flat(glow.c, lit);
+    place(0, 0, 1, (c) => drawName(c, now));
     if (koala) place(500 + kg.i, kg.slices, koala.p.busy > 0.004 ? kg.alpha * clamp(koala.p.busy * 6) : 0, (c) => drawFar(c, koala));
     place(100 + vg.i, vg.slices, vg.alpha, (c) => drawV(c, v));
+    if (lit) flat(halo.c, lit);
     if (koala) place(500 + kg.i, kg.slices, kg.alpha, (c) => drawKoala(c, koala));
     if (all.alpha) blit(g, top.c, 800 + all.i, all.slices, all.alpha, 8, 46);
-
-    title(g, t, out, tick, e > 0 ? all.alpha : 1);
 
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = lines;
