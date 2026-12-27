@@ -57,7 +57,7 @@ function start() {
   app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,SpareRendererForSitePerProcess');
 
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'vsl', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+    { scheme: 'vsl', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } },
     { scheme: 'vsl-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   ]);
 
@@ -893,7 +893,7 @@ function start() {
       "form-action 'none'",
       "frame-ancestors 'none'",
     ].join('; ');
-    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon', '.ogg': 'audio/ogg' };
+    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon', '.ogg': 'audio/ogg', '.mp4': 'video/mp4' };
     protocol.handle('vsl', async (req) => {
       const u = new URL(req.url);
       if (u.host !== 'app') return new Response('not found', { status: 404 });

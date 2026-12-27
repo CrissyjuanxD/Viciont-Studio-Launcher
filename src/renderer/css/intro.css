@@ -1,9 +1,21 @@
-.has-intro .boot { background: #05010a; display: block; overflow: hidden; transition: none; }
-.has-intro .boot:has(.is-on) { background: none; }
+.has-intro .boot { background: #05010a; display: block; overflow: hidden; transition: none; container-type: size; }
+.has-intro .boot:has(.is-out) { background: none; }
 .has-intro .boot__inner { display: none; }
+.has-intro:not(:has(.intro.is-out)) :is(.bg, .bg-fallback, .bg-brand, .scene, .fx-layer, .shell, .login) { visibility: hidden !important; }
 
 .intro { position: absolute; inset: 0; }
-.intro__scene { display: block; width: 100%; height: 100%; }
+.intro__video {
+  position: absolute; left: 50%; top: 50%; aspect-ratio: 16 / 9; transform: translate(-50%, -50%); opacity: 0.999; max-width: none;
+  width: max(100cqw, 177.778cqh, min(133.334cqw, 254.73cqh));
+}
+@container (max-aspect-ratio: 11 / 10) {
+  .intro__video { width: 165cqw; mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+}
+body > .intro__video { display: none; }
+.intro__strips { position: absolute; inset: 0; width: 100%; height: 100%; }
+.intro::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 0 1px, transparent 1px 3px); }
+.intro.is-out::after, .intro.is-out .fx-noise { display: none; }
+.intro.is-out:not(.is-plain) .intro__video { visibility: hidden; }
 .intro__skip {
   position: absolute; right: 22px; bottom: 18px; display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px; border: 0; background: none; cursor: pointer;
   font: 500 0.76rem/1 var(--font-ui); letter-spacing: 0.04em; color: var(--text-2); opacity: 0; transition: opacity 0.3s ease, color 0.2s ease;

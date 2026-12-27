@@ -1,5 +1,6 @@
 export const LENGTH = 3900;
 export const OUT = 800;
+const WIDE = 5120 / 3;
 
 const PINK = '#ff2bd6';
 const BLUE = '#5b3dff';
@@ -70,8 +71,6 @@ function random(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-const normal = (rnd) => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
 
 function line(keys, t) {
   if (t <= keys[0][0]) return keys[0][1];
@@ -290,13 +289,13 @@ export function createScene(ctx, { v, name }) {
   let W = 1;
   let H = 1;
   let S = 1;
+  let w0;
+  let h0;
+  let y0;
   let layer;
   let top;
   let veil;
-  let frame;
   let back;
-  let grain;
-  let lines;
   let glow;
   let halo;
 
@@ -306,28 +305,19 @@ export function createScene(ctx, { v, name }) {
     W = Math.max(1, Math.round(w * dpr));
     H = Math.max(1, Math.round(h * dpr));
     if (main.width !== W || main.height !== H) { main.width = W; main.height = H; }
-    S = Math.min(W / 1280, H / 670);
-    [layer, top, veil, frame] = [0, 0, 0, 0].map(() => sheet(W, H));
+    S = W / WIDE;
+    [w0, h0] = [1280 * S, 670 * S];
+    y0 = Math.round((H - h0) / 2);
+    [layer, top, veil] = [0, 0, 0].map(() => sheet(W, H));
     back = sheet(W, H);
     back.g.save();
-    back.g.translate(W / 2, H * 0.44);
-    back.g.scale(W * 0.62, H * 0.92);
+    back.g.translate(W / 2, y0 + h0 * 0.44);
+    back.g.scale(w0 * 0.62, h0 * 0.92);
     const fill = back.g.createRadialGradient(0, 0, 0, 0, 0, 1);
     for (let i = 0; i <= 16; i++) fill.addColorStop(i / 16, `rgba(39, 10, 76, ${smooth(1 - i / 16)})`);
     back.g.fillStyle = fill;
     back.g.fillRect(-2, -2, 4, 4);
     back.g.restore();
-    const noise = sheet(256, 256);
-    const px = noise.g.createImageData(256, 256);
-    const rnd = random(5);
-    for (let i = 0; i < px.data.length; i += 4) { const n = normal(rnd) * 3.4; const c = n > 0 ? 255 : 0; px.data[i] = c; px.data[i + 1] = c; px.data[i + 2] = c; px.data[i + 3] = Math.min(18, Math.abs(n)); }
-    noise.g.putImageData(px, 0, 0);
-    grain = ctx.createPattern(noise.c, 'repeat');
-    const cell = Math.max(1, Math.round(S));
-    const line = sheet(1, cell * 3);
-    line.g.fillStyle = 'rgba(0, 0, 0, 0.045)';
-    line.g.fillRect(0, 0, 1, cell);
-    lines = ctx.createPattern(line.c, 'repeat');
     glow = sheet(W, H);
     halo = sheet(W, H);
     clear(layer);
@@ -344,7 +334,7 @@ export function createScene(ctx, { v, name }) {
     const q = line(SHOT, beat(t));
     const hit = t >= 3.08 && t < 3.15 ? (t < 3.115 ? 1.018 : 1.006) : 1;
     const z = mix(0.9 * (1 + 0.01 * clamp(t)), 0.68, q) * hit * S;
-    g.setTransform(1, 0, skew, 1, dx - skew * H * 0.42, 0);
+    g.setTransform(1, 0, skew, 1, dx - skew * (y0 + h0 * 0.42), 0);
     g.translate(W / 2, H / 2 + mix(-24, 0, q) * S);
     g.scale(z, z);
     g.translate(-mix(318, 681, q), -mix(286, 258, q));
@@ -381,7 +371,9 @@ export function createScene(ctx, { v, name }) {
     if (amount <= 0) g.drawImage(image, 0, 0);
     else {
       const rnd = random(seed);
-      for (const [y, h] of bands(rnd, lo, hi)) {
+      g.drawImage(image, 0, 0, W, y0, 0, 0, W, y0);
+      g.drawImage(image, 0, y0 + h0, W, H - y0 - h0, 0, y0 + h0, W, H - y0 - h0);
+      for (const [y, h] of bands(rnd, lo, hi, y0, y0 + h0)) {
         const side = rnd() < 0.5 ? -1 : 1;
         const far = mix(0.18, 1, rnd()) * 330 * amount * S;
         const x = rnd() < 0.86 ? Math.round(side * far) : 0;
@@ -430,10 +422,10 @@ export function createScene(ctx, { v, name }) {
       const n = Math.min(2, Math.floor((t - from) / 0.045));
       const rnd = random(300 + i);
       for (let k = 0; k < count; k++) {
-        const y = mix(0.04, 0.95, rnd()) * H;
+        const y = y0 + mix(0.04, 0.95, rnd()) * h0;
         const h = (rnd() < 0.6 ? mix(2, 5, rnd()) : mix(10, 30, rnd())) * S;
-        const x = (rnd() < 0.5 ? -1 : 1) * mix(0.15, 0.6, rnd()) * [1, -0.6, 0.35][n] * W;
-        const fill = g.createLinearGradient(x, 0, x + W, 0);
+        const x = (rnd() < 0.5 ? -1 : 1) * mix(0.15, 0.6, rnd()) * [1, -0.6, 0.35][n] * w0 + (W - w0) / 2;
+        const fill = g.createLinearGradient(x, 0, x + w0, 0);
         const a = [0.5, 0.35, 0.45][n];
         fill.addColorStop(0, 'rgba(255, 43, 214, 0)');
         fill.addColorStop(0.32, `rgba(255, 43, 214, ${a})`);
@@ -502,40 +494,12 @@ export function createScene(ctx, { v, name }) {
     if (koala) place(500 + kg.i, kg.slices, kg.alpha, (c) => drawKoala(c, koala));
     if (all.alpha) blit(g, top.c, 800 + all.i, all.slices, all.alpha, 8, 46);
 
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = lines;
-    g.fillRect(0, 0, W, H);
-    const rnd = random(900 + Math.floor((t + e) * 30));
-    const [gx, gy] = [Math.floor(rnd() * 256), Math.floor(rnd() * 256)];
-    g.translate(-gx, -gy);
-    g.globalAlpha = 1 - clamp(e / 0.5);
-    g.fillStyle = grain;
-    g.fillRect(0, 0, W + 256, H + 256);
-    g.globalAlpha = 1;
-    g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   function draw(ms, leaving = 0) {
     const t = Math.min(ms, LENGTH - 1) / 1000;
     const e = Math.max(0, leaving / 1000);
-    if (!e) { scene(ctx, t, 0); return; }
-    scene(frame.g, t, e);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, W, H);
-    const rnd = random(77);
-    const edge = ctx.createLinearGradient(0, 0, W, 0);
-    edge.addColorStop(0, '#a855f7');
-    edge.addColorStop(1, '#ec4899');
-    for (const [y, h] of bands(rnd, 16, 92)) {
-      const p = clamp((e - 0.13 - rnd() * 0.2) / 0.42);
-      const q = p < 0.5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2;
-      const x = Math.round(W * q) * (rnd() < 0.5 ? 1 : -1);
-      if (Math.abs(x) >= W) continue;
-      ctx.drawImage(frame.c, 0, y, W, h, x, y, W, h);
-      if (q > 0) { ctx.fillStyle = edge; ctx.fillRect(x, y + h - Math.max(1, Math.round(S)), W, Math.max(1, Math.round(S))); }
-    }
+    scene(ctx, t, e);
   }
 
   return { resize, draw };
