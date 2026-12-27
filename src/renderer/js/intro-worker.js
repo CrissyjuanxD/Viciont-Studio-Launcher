@@ -3,7 +3,10 @@ import { createScene } from './intro-scene.js';
 const root = new URL('../', import.meta.url);
 let scene = null;
 let started = 0;
+let target = 0;
+let last = 0;
 let leaving = 0;
+let exit = 0;
 let frozen = 0;
 let speed = 1;
 
@@ -12,10 +15,19 @@ const bitmap = async (name) => createImageBitmap(await (await fetch(new URL(`img
 const assets = Promise.all([bitmap('intro-v'), bitmap('intro-name')]);
 assets.catch(() => {});
 
+const local = (at) => at - performance.timeOrigin;
+
 function frame() {
   const now = performance.now();
+  const pull = (now - last) * 0.4;
+  last = now;
+  started += Math.max(-pull, Math.min(pull, target - started));
+  if (exit && !leaving && now >= exit) {
+    leaving = exit;
+    frozen = Math.max(0, leaving - started);
+  }
   if (leaving) scene.draw(frozen, (now - leaving) * speed);
-  else scene.draw(now - started);
+  else scene.draw(Math.max(0, now - started));
   requestAnimationFrame(frame);
 }
 
@@ -31,13 +43,16 @@ self.onmessage = async ({ data }) => {
       postMessage('failed');
     }
   } else if (data.type === 'start') {
-    started = performance.now();
+    started = local(data.at);
+    target = started;
+    last = performance.now();
     frame();
+  } else if (data.type === 'sync') {
+    target = local(data.at);
   } else if (data.type === 'resize') {
     scene?.resize(data.w, data.h, data.dpr);
   } else if (data.type === 'leave' && scene) {
-    leaving = performance.now();
-    frozen = started ? leaving - started : 0;
+    exit = local(data.at);
     speed = data.speed;
   }
 };

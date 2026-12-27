@@ -2,28 +2,34 @@ import { LENGTH, OUT } from './intro-scene.js';
 
 const FAST = 1.8;
 const VOLUME = 0.45;
+const SCREEN = 25;
+const SLACK = 15;
+const REACH = 300;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const clock = () => performance.timeOrigin + performance.now();
 
-function player(on) {
-  if (!on) return { ready: Promise.resolve(), play() {}, fade() {}, close() {} };
-  let ctx = null;
-  let master = null;
-  const sounds = {};
-  const load = async (name) => {
-    const r = await fetch(`audio/${name}.ogg`);
-    sounds[name] = await ctx.decodeAudioData(await r.arrayBuffer());
-  };
-  let ready;
-  try {
-    ctx = new AudioContext();
-    master = ctx.createGain();
-    master.gain.value = VOLUME;
-    master.connect(ctx.destination);
-    ready = Promise.all([load('intro'), load('intro-out')]).catch(() => {});
-  } catch { ready = Promise.resolve(); }
+function player(early) {
+  if (!early) return { ready: Promise.resolve(), soon: clock, heard: () => null, play() {}, fade() {}, close() {} };
+  const { ctx } = early;
+  const master = ctx.createGain();
+  master.gain.value = VOLUME;
+  master.connect(ctx.destination);
+  let awake = false;
+  let turn = 0;
   let current = null;
+  let sounds = {};
+  const origin = () => {
+    const { contextTime, performanceTime } = ctx.getOutputTimestamp();
+    return performance.timeOrigin + performanceTime - contextTime * 1000;
+  };
+  const wake = async () => {
+    while (ctx.state !== 'closed' && !(ctx.getOutputTimestamp().contextTime > 0.05)) await wait(10);
+    awake = ctx.state === 'running';
+  };
+  const ready = Promise.all([early.sounds, wake()]).then(([[intro, out]]) => { sounds = { intro, 'intro-out': out }; }).catch(() => {});
   const fade = (secs) => {
+    turn++;
     if (!current) return;
     const { gain, source } = current;
     current = null;
@@ -32,17 +38,29 @@ function player(on) {
   };
   return {
     ready,
-    play(name) {
-      if (!sounds[name]) return;
+    soon: () => (awake ? Math.max(clock(), origin() + (ctx.currentTime + 0.03) * 1000) : clock()),
+    heard: () => (current ? origin() + current.at * 1000 : null),
+    async play(name, when) {
+      const mine = ++turn;
+      await ready;
+      if (mine !== turn || !awake || !sounds[name]) return;
+      const at = (when - origin()) / 1000;
+      const now = ctx.currentTime + 0.01;
+      const late = now - at;
+      if (late >= sounds[name].duration) return;
       const source = ctx.createBufferSource();
       const gain = ctx.createGain();
       source.buffer = sounds[name];
       source.connect(gain).connect(master);
-      source.start();
-      current = { gain, source };
+      if (late > 0.02) {
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(1, now + 0.08);
+      }
+      source.start(Math.max(at, now), Math.max(0, late));
+      current = { gain, source, at };
     },
     fade,
-    close() { ctx?.close().catch(() => {}); },
+    close() { ctx.close().catch(() => {}); },
   };
 }
 
@@ -70,24 +88,41 @@ function stage(canvas) {
 
 export function playIntro(el) {
   const html = document.documentElement;
-  const audio = player(new URLSearchParams(location.search).get('sound') === '1');
+  const audio = player(window.introAudio);
   el.innerHTML = '<div class="intro"><canvas class="intro__scene"></canvas><button class="intro__skip" type="button"><kbd>Enter</kbd>Saltar</button></div>';
   const root = el.firstElementChild;
   const scene = stage(root.firstElementChild);
 
   let skipped = false;
   let playing = false;
+  let zero = 0;
+  let first = 0;
   let release;
   const ended = new Promise((r) => { release = r; });
 
+  const follow = () => {
+    if (skipped) return;
+    const real = audio.heard();
+    if (real && Math.abs(real - SCREEN - zero) > SLACK && Math.abs(real - SCREEN - first) < REACH) {
+      zero = real - SCREEN;
+      scene.send({ type: 'sync', at: zero });
+    }
+    const left = zero + LENGTH - 40 - audio.soon();
+    if (left <= 0) release();
+    else setTimeout(follow, Math.min(left, 150));
+  };
+
   const start = async () => {
-    const [ok] = await Promise.all([Promise.race([scene.ready, wait(2500).then(() => false)]), Promise.race([audio.ready, wait(900)])]);
+    const ok = await Promise.race([scene.ready, wait(2500).then(() => false)]);
+    if (ok) await Promise.race([audio.ready, wait(1200)]);
     if (!ok || skipped) { release(); return; }
     playing = true;
     root.classList.add('is-on');
-    scene.send({ type: 'start' });
-    audio.play('intro');
-    setTimeout(release, LENGTH);
+    zero = audio.soon();
+    first = zero;
+    scene.send({ type: 'start', at: zero });
+    audio.play('intro', zero + SCREEN);
+    follow();
   };
   start();
 
@@ -112,15 +147,20 @@ export function playIntro(el) {
     async done() {
       await ended;
       window.removeEventListener('keydown', onKey, true);
-      if (playing) scene.send({ type: 'leave', speed: skipped ? FAST : 1 });
+      const pace = skipped ? FAST : 1;
+      const at = playing && !skipped ? Math.max(zero + LENGTH, audio.soon() - SCREEN) : clock();
+      if (playing) scene.send({ type: 'leave', at, speed: pace });
+      if (playing && !skipped) {
+        audio.play('intro-out', at + SCREEN);
+        await wait(at - clock());
+      }
       root.classList.add('is-out');
       root.classList.toggle('is-plain', !playing);
-      if (playing && !skipped) audio.play('intro-out');
       setTimeout(() => {
         el.remove();
         scene.close();
         html.classList.remove('has-intro');
-      }, playing ? OUT / (skipped ? FAST : 1) : 260);
+      }, playing ? OUT / pace : 260);
       setTimeout(() => audio.close(), 2600);
     },
   };
