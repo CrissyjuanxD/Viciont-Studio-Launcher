@@ -1,4 +1,4 @@
-const LENGTH = 3.9;
+const LENGTH = 5.15;
 const OUT = 800;
 const FAST = 1.8;
 const LATEST = 4000;

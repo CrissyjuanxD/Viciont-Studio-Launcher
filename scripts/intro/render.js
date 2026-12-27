@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const [ffmpeg, frames = '283'] = process.argv.slice(2).filter((a) => !a.startsWith('--') && path.resolve(a) !== __filename);
+const [ffmpeg, frames = '358'] = process.argv.slice(2).filter((a) => !a.startsWith('--') && path.resolve(a) !== __filename);
 const [W, H, FPS] = [2560, 1440, 60];
 const OUT = path.join(__dirname, '..', '..', 'src', 'renderer', 'video', 'intro.mp4');
 const TYPES = { '.js': 'text/javascript', '.webp': 'image/webp' };
