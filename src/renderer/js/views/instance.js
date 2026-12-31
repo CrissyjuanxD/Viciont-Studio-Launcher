@@ -34,13 +34,13 @@ const adminOn = () => Boolean(state.admin?.unlocked);
 function copyHtml(inst) {
   if (inst.test) return instance(inst.baseId) ? `<button class="copybtn" type="button" data-act="original">${icon('arrowLeft')}<span><b>Volver a la original</b></span></button>` : '';
   const c = copyOf(inst.id);
-  if (!c && !(adminOn() && inst.canManage && inst.available && inst.version > 0)) return '';
+  if (!c && !(adminOn() && inst.canManage && inst.workspace && inst.available && inst.version > 0)) return '';
   const p = c && state.progress.get(c.id);
   const sub = !c ? 'Se descarga aparte' : {
     installing: `Descargando${p?.percent != null ? ` ${Math.floor(p.percent)}%` : '…'}`, launching: 'Iniciando…', running: 'Jugando ahora',
     update: c.interrupted ? 'Descarga sin terminar' : 'Hay una versión nueva', installed: 'Lista para jugar', locked: 'Sin acceso',
   }[c.status] || 'Sin descargar';
-  return `<button class="copybtn" type="button" data-act="copy" data-tip="Una copia igual que la de un jugador, aparte de esta">${icon('copy')}<span><b>Jugar una copia</b><small>${esc(sub)}</small></span></button><p class="copynote">Si no creaste tú esta instancia, puedes jugar normal.</p>`;
+  return `<button class="copybtn" type="button" data-act="copy" data-tip="Una copia igual que la de un jugador, aparte de tu carpeta">${icon('copy')}<span><b>Jugar una copia</b><small>${esc(sub)}</small></span></button>${inst.workspace ? '' : '<p class="copynote">Si no creaste o sincronizaste esta instancia, puedes jugar normal.</p>'}`;
 }
 
 function actionHtml(inst) {

@@ -617,7 +617,7 @@ function renderEditor(root, id, app, route = {}) {
           <div style="min-width:0;flex:1"><div class="title-md">${esc(d.meta.name)}</div>
             <div class="acard__meta" style="margin-top:4px"><span class="tag mono">${esc(d.id)}</span>${d.baseVersion ? `<span class="tag">publicada v${d.baseVersion}</span>` : '<span class="chip chip--hot">nueva</span>'}<span class="tag">${esc(d.meta.mc)} · ${esc(loaderLabel(d.meta.loader))}</span>${w.synced ? `<span class="tag">${icon('refresh')} sincronizada</span>` : ''}${ro() ? `<span class="tag tag--ro">${icon('lock')} solo lectura</span>` : ''}</div></div>
           ${w.synced ? `<button class="btn btn--sm btn--ghost" type="button" data-act="play-ws" data-tip="Juega con tu carpeta para probar los cambios">${icon('play')}Jugar</button>` : ''}
-          ${d.baseVersion ? `<button class="btn btn--sm btn--ghost" type="button" data-act="test" data-tip="Otra copia igual que la de un jugador, aparte de tu carpeta">${icon('copy')}Jugar una copia</button>` : ''}
+          ${d.baseVersion && w.synced ? `<button class="btn btn--sm btn--ghost" type="button" data-act="test" data-tip="Otra copia igual que la de un jugador, aparte de tu carpeta">${icon('copy')}Jugar una copia</button>` : ''}
           <button class="btn btn--sm btn--ghost" type="button" data-act="more">${icon('more')}</button>
         </div>
         <div class="editor__tabs">
@@ -2339,7 +2339,7 @@ async function publish(id, d, onDone) {
     pm.setLocked(false);
     pm.close();
     if (inst?.unchanged) toast('No había nada nuevo que publicar: los ajustes que no marcaste se quedan solo en tu PC.', { kind: 'info', timeout: 7000 });
-    else toast(`¡${inst?.name || 'Instancia'} publicada! (versión ${inst?.version}). Pruébala con «Jugar una copia».`, { kind: 'success', timeout: 7000 });
+    else toast(`¡${inst?.name || 'Instancia'} publicada! (versión ${inst?.version}).${w.synced ? ' Pruébala con «Jugar una copia».' : ''}`, { kind: 'success', timeout: 7000 });
     await onDone?.();
   } catch (e) {
     pm.setLocked(false);
