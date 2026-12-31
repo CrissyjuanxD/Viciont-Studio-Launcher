@@ -2,6 +2,12 @@ Changelog que enseña el launcher. Se lee de aquí, así que cambiarlo no necesi
 Una versión que no esté en esta lista enseña las notas de GitHub. Una versión sin texto no sale.
 Lo que va debajo de «## Administración» solo lo ven quienes tienen acceso a administración.
 
+# 1.6.2
+
+## Administración
+
+- Debajo de «Jugar una copia» se avisa de que, si no creaste tú la instancia, puedes jugar normal.
+
 # 1.6.1
 
 ## Administración
