@@ -1,4 +1,4 @@
-import { state, on, call, instance } from '../api.js';
+import { state, on, call, instance, copyOf, leaveRoute } from '../api.js';
 import { icon, hydrateIcons } from '../icons.js';
 import { esc, richText, instIcon, timeAgo, playTime, bytes, speed, duration } from '../util.js';
 import { toast, toastError, confirm, menu, modal, busy } from '../ui.js';
@@ -23,13 +23,25 @@ const HIDDEN_NAMES = { mods: 'los mods', config: 'config', resourcepacks: 'los r
 function topChips(inst) {
   const sync = inst.workspace ? `<span class="chip chip--sync">${icon('refresh')}Sincronizada con tu carpeta</span>` : '';
   const test = inst.test
-    ? `<span class="chip chip--test">${icon('eye')}Copia de prueba</span><span class="inst__testnote">Así la ve un jugador: se descarga y se actualiza igual que la de cualquiera${inst.protect?.length ? ` (con ${inst.protect.map((p) => HIDDEN_NAMES[p] || p).join(', ')} ocultos)` : ''}. Publica una versión nueva y pulsa Actualizar para probarla.</span>`
+    ? `<span class="chip chip--test">${icon('copy')}Copia</span><span class="inst__testnote">Así la ve un jugador: se descarga y se actualiza igual que la de cualquiera${inst.protect?.length ? ` (con ${inst.protect.map((p) => HIDDEN_NAMES[p] || p).join(', ')} ocultos)` : ''}. Lo que cambies jugando aquí no toca la original.</span>`
     : '';
   return `${statusChip(inst)}${sync}${test}`;
 }
 
 const folderAllowed = (inst) => inst.showFolder !== false || inst.canManage || Boolean(inst.workspace);
 const adminOn = () => Boolean(state.admin?.unlocked);
+
+function copyHtml(inst) {
+  if (inst.test) return instance(inst.baseId) ? `<button class="copybtn" type="button" data-act="original">${icon('arrowLeft')}<span><b>Volver a la original</b></span></button>` : '';
+  const c = copyOf(inst.id);
+  if (!c && !(adminOn() && inst.canManage && inst.available && inst.version > 0)) return '';
+  const p = c && state.progress.get(c.id);
+  const sub = !c ? 'Se descarga aparte' : {
+    installing: `Descargando${p?.percent != null ? ` ${Math.floor(p.percent)}%` : '…'}`, launching: 'Iniciando…', running: 'Jugando ahora',
+    update: c.interrupted ? 'Descarga sin terminar' : 'Hay una versión nueva', installed: 'Lista para jugar', locked: 'Sin acceso',
+  }[c.status] || 'Sin descargar';
+  return `<button class="copybtn" type="button" data-act="copy" data-tip="Una copia igual que la de un jugador, aparte de esta">${icon('copy')}<span><b>Jugar una copia</b><small>${esc(sub)}</small></span></button>`;
+}
 
 function actionHtml(inst) {
   const p = state.progress.get(inst.id);
@@ -139,7 +151,10 @@ export function render(root, route, app) {
           ${inst.status === 'update' && inst.changelog ? `<div class="panel"><div class="panel__title">Novedades de la versión ${esc(inst.version)}</div><div class="rich">${richText(inst.changelog)}</div></div>` : ''}
         </div>
         <div class="inst__bottom">
-          <div class="inst__actions" id="inst-action">${actionHtml(inst)}</div>
+          <div class="inst__row">
+            <div class="inst__actions" id="inst-action">${actionHtml(inst)}</div>
+            <div class="inst__copy" id="inst-copy">${copyHtml(inst)}</div>
+          </div>
           <div class="inst__meta">
             <span>Versión <b>${esc(inst.version ?? '—')}</b>${inst.installed && inst.installedVersion !== inst.version ? ` (tienes la ${esc(inst.installedVersion)})` : ''}</span>
             ${inst.updatedAt ? `<span>Actualizada <b>${esc(timeAgo(inst.updatedAt))}</b></span>` : ''}
@@ -165,7 +180,7 @@ export function render(root, route, app) {
 
   let lastError = state.instancesMeta.error;
   const offInst = on(`instance:${id}`, (d) => {
-    if (!d) { app.go({ name: 'home' }); return; }
+    if (!d) { app.go(leaveRoute(id)); return; }
     const prev = inst;
     inst = d;
     const { progress: oldProgress, ...oldView } = prev;
@@ -177,6 +192,12 @@ export function render(root, route, app) {
     }
   });
   const offProg = on(`progress:${id}`, (p) => paintProgress(root, inst, p));
+  const paintCopy = () => {
+    const box = root.querySelector('#inst-copy');
+    const html = copyHtml(inst);
+    if (box && box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  };
+  const offCopy = inst.test ? [] : [on(`instance:${id}~test`, paintCopy), on(`progress:${id}~test`, paintCopy), on('admin-perms', paintCopy)];
 
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -189,7 +210,7 @@ export function render(root, route, app) {
       if (inst.workspace) {
         const ok = await confirm({
           title: 'Instancia sincronizada con tu carpeta',
-          text: 'Estás a punto de jugar con tu carpeta de trabajo. Todo lo que cambies durante la partida (mods, configuraciones o cualquier otro archivo de la instancia) quedará como cambios sin publicar y llegará a los jugadores cuando publiques la próxima versión desde Administración. Si solo quieres jugar sin modificarla, usa una «Copia de prueba».',
+          text: 'Estás a punto de jugar con tu carpeta de trabajo. Todo lo que cambies durante la partida (mods, configuraciones o cualquier otro archivo de la instancia) quedará como cambios sin publicar y llegará a los jugadores cuando publiques la próxima versión desde Administración. Si solo quieres jugar sin modificarla, usa «Jugar una copia», abajo a la derecha.',
           ok: 'Jugar de todas formas', icon: 'refresh',
         });
         if (!ok) return;
@@ -209,6 +230,16 @@ export function render(root, route, app) {
     } else if (act === 'stop') {
       const ok = await confirm({ title: '¿Cerrar el juego?', text: 'Se perderá lo que no se haya guardado. Mejor sal desde el menú del juego si puedes.', ok: 'Cerrar juego', danger: true, icon: 'stop' });
       if (ok) call('instances:stop', id);
+    } else if (act === 'original') {
+      app.go({ name: 'instance', id: inst.baseId });
+    } else if (act === 'copy') {
+      const c = copyOf(id);
+      if (c) { app.go({ name: 'instance', id: c.id }); return; }
+      try {
+        const tid = await busy(b, () => call('admin:testCopy', id), 'Preparando la copia…');
+        await app.refreshInstances(true);
+        app.go({ name: 'instance', id: tid });
+      } catch (err) { toastError(err); }
     } else if (act === 'folder') {
       call('app:openFolder', 'instance', id).catch(toastError);
     } else if (act === 'edit') {
@@ -219,7 +250,7 @@ export function render(root, route, app) {
   });
 
   renderAll();
-  return () => { offInst(); offProg(); };
+  return () => { offInst(); offProg(); offCopy.forEach((f) => f()); };
 }
 
 function openMenu(anchor, inst, app) {
@@ -256,7 +287,7 @@ async function repair(inst) {
 
 async function uninstall(inst, app) {
   const r = await confirm({
-    title: `¿Desinstalar ${inst.name}${inst.test ? ' (copia de prueba)' : ''}?`,
+    title: `¿Desinstalar ${inst.name}${inst.test ? ' (copia)' : ''}?`,
     text: inst.workspace
       ? 'Es tu carpeta sincronizada: se borrará de este PC con todo lo que no hayas publicado. Lo publicado sigue en el servidor.'
       : 'Se borrarán sus archivos de este PC. Podrás volver a descargarla cuando quieras.',

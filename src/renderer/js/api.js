@@ -42,6 +42,11 @@ export function instance(id) {
   return state.instances.find((i) => i.id === id) || null;
 }
 
+export const baseOf = (id) => String(id || '').replace(/~test$/, '');
+export const copyOf = (id) => instance(`${baseOf(id)}~test`);
+export const shownInstances = () => state.instances.filter((i) => !i.test || !instance(i.baseId));
+export const leaveRoute = (id) => (baseOf(id) !== id && instance(baseOf(id)) ? { name: 'instance', id: baseOf(id) } : { name: 'home' });
+
 export function setInstances(list) {
   const before = new Map(state.instances.map((i) => [i.id, JSON.stringify(i)]));
   const next = list.instances || [];

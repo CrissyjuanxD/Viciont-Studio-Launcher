@@ -1027,7 +1027,7 @@ class Instances extends EventEmitter {
     await this.unstage(id, { force: true }).catch(() => {});
     if (keepSaves && (await exists(path.join(dir, 'saves')))) {
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-      const dest = path.join(this.dirs.root, 'backups', `${id.replace(TEST, '-prueba')}-${stamp}`);
+      const dest = path.join(this.dirs.root, 'backups', `${id.replace(TEST, '-copia')}-${stamp}`);
       await ensureDir(dest);
       await fsp.rename(path.join(dir, 'saves'), path.join(dest, 'saves')).catch(async () => {
         await fsp.cp(path.join(dir, 'saves'), path.join(dest, 'saves'), { recursive: true });

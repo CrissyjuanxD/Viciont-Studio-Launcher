@@ -10,6 +10,9 @@ const ENTRY_NAME = 'ViciontStudio';
 
 const isCslFile = (f) => f?.project === CSL_PROJECT || /customskinloader/i.test(f?.path || '');
 
+// Cosmetica ya no da capas a otros mods: a quien no tiene una le pone la naranja de «Update Cosmetica To V2».
+const isCosmetica = (e) => /^https?:\/\/([^/]+\.)?cosmetica\.cc\//i.test(e?.cape || '');
+
 async function cslFile(mc, loader) {
   if (!loader || loader === 'vanilla') return null;
   const list = await cached(`csl:${mc}:${loader}`, 6 * 60 * 60 * 1000, () => modrinth.versions(CSL_PROJECT, { mc, loader }));
@@ -22,17 +25,15 @@ async function cslFile(mc, loader) {
 }
 
 async function configure(gameDir, apiBase) {
-  if (!apiBase) return;
-  const root = `${apiBase.replace(/\/+$/, '')}/csl/`;
+  const root = apiBase ? `${apiBase.replace(/\/+$/, '')}/csl/` : null;
   const dir = path.join(gameDir, 'CustomSkinLoader');
   const cfgFile = path.join(dir, 'CustomSkinLoader.json');
   const cfg = await readJson(cfgFile);
   const list = Array.isArray(cfg?.loadlist) ? cfg.loadlist : [];
-  if (list.some((e) => e && e.type === 'CustomSkinAPI' && e.root === root)) return;
-  if (list.some((e) => e?.name === ENTRY_NAME)) {
-    cfg.loadlist = list.filter((e) => e?.name !== ENTRY_NAME);
-    await writeJsonAtomic(cfgFile, cfg);
-  }
+  const ours = Boolean(root) && list.some((e) => e && e.type === 'CustomSkinAPI' && e.root === root);
+  const next = list.filter((e) => !isCosmetica(e) && (ours || !root || e?.name !== ENTRY_NAME));
+  if (next.length !== list.length) await writeJsonAtomic(cfgFile, { ...cfg, loadlist: next });
+  if (ours || !root) return;
   await writeJsonAtomic(path.join(dir, 'ExtraList', `${ENTRY_NAME}.json`), { name: ENTRY_NAME, type: 'CustomSkinAPI', root });
 }
 

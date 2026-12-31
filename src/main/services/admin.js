@@ -6,7 +6,7 @@ const fsp = fs.promises;
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { shell } = require('electron');
-const { readJson, writeJsonAtomic, exists, statOrNull, hashFile, hashBuffer, ensureDir, normalizeRel, safeJoin, rmrf, listFiles, linkOrCopy } = require('../util/fsx');
+const { readJson, writeJsonAtomic, exists, statOrNull, hashFile, hashBuffer, ensureDir, normalizeRel, safeJoin, rmrf, listFiles, linkOrCopy, renameRetry } = require('../util/fsx');
 const { pool, downloadAll } = require('../util/downloader');
 const { getText, getBuffer } = require('../util/net');
 const { TaskProgress } = require('../util/progress');
@@ -35,6 +35,7 @@ const PLAYERS_API = 13;
 const RP_API = 15;
 const PACKS_API = 16;
 const REMOTE_API = 17;
+const CHANGELOG_API = 19;
 const MAX_SERVER_PACKS = 8;
 const ACCESS_KEYS = ['allow', 'deny', 'discord'];
 const ACCESS_RULES = { allow: ['add', 'remove'], discord: ['add', 'remove'], deny: ['remove', 'add'] };
@@ -66,7 +67,11 @@ const SUGGESTED = new Set(['mods', 'config', 'defaultconfigs', 'kubejs', 'resour
   'datapacks', 'options.txt', 'optionsof.txt', 'optionsshaders.txt', 'servers.dat', 'fancymenu_data', 'customization', 'paxi',
   'openloader', 'resources', 'emotes']);
 const IGNORE_FILE_RE = /(^|\/)(desktop\.ini|thumbs\.db|\.ds_store)$|\.(log|tmp|part)$|(^|\/)\.git(\/|$)/i;
-const isCslPath = (rel) => /^mods\/[^/]*customskinloader[^/]*\.jar$/i.test(rel);
+const isCslPath = (rel) => /^mods\/[^/]*customskinloader[^/]*\.jar(\.disabled)?$/i.test(rel);
+const MOD_RE = /^mods\/[^/]+\.jar$/i;
+const OFF_RE = /^mods\/[^/]+\.jar\.disabled$/i;
+const OFF_EXT = '.disabled';
+const onName = (rel) => rel.slice(0, -OFF_EXT.length);
 const topOf = (rel) => String(rel).split('/')[0];
 const NO_EDIT = 'No tienes el permiso «Editar y publicar»: puedes ver esta instancia, pero no cambiarla. Pídeselo a quien administra el panel web de Viciont Studios.';
 const NO_CREATE = 'No tienes el permiso «Crear instancias». Pídeselo a quien administra el panel web de Viciont Studios.';
@@ -764,7 +769,7 @@ class Admin extends EventEmitter {
     const saved = await this.readRemote(id);
     const ws = {
       remote: true, baseVersion: m.version, base, include: [], hash: {}, localKeys: {}, mergePick: {},
-      policies: keyMap(saved?.policies), known: keyMap(saved?.known), files: keyMap(saved?.files), removed: Array.isArray(saved?.removed) ? saved.removed : [],
+      policies: keyMap(saved?.policies), known: keyMap(saved?.known), files: keyMap(saved?.files), removed: Array.isArray(saved?.removed) ? saved.removed : [], off: keyMap(saved?.off),
       seen: keyMap(saved?.seen), conflicts: Array.isArray(saved?.conflicts) ? saved.conflicts : [],
     };
     if (saved && saved.baseVersion !== m.version) {
@@ -783,14 +788,14 @@ class Admin extends EventEmitter {
     for (const [rel, f] of Object.entries(ws.files)) if (ws.base[rel]?.sha1 === f.sha1) delete ws.files[rel];
     for (const [rel, p] of Object.entries(ws.policies)) if (p === (ws.base[rel]?.policy || defaultPolicy(rel)) || !(ws.base[rel] || ws.files[rel])) delete ws.policies[rel];
     ws.removed = ws.removed.filter((rel) => ws.base[rel] && !ws.files[rel]);
-    for (const rel of Object.keys(ws.known)) if (!ws.files[rel]) delete ws.known[rel];
+    for (const rel of Object.keys(ws.known)) if (!ws.files[rel] && !ws.off[rel]) delete ws.known[rel];
     for (const rel of Object.keys(ws.seen)) if (!ws.files[rel] && !ws.removed.includes(rel)) delete ws.seen[rel];
     for (const rel of [...Object.keys(ws.files), ...ws.removed]) if (!(rel in ws.seen)) ws.seen[rel] = ws.base[rel]?.sha1 || null;
     ws.conflicts = ws.conflicts.filter((rel) => rel in ws.seen);
-    if (!Object.keys(ws.files).length && !ws.removed.length && !Object.keys(ws.policies).length) { await this.dropRemoteDraft(id); return; }
-    const { baseVersion, policies, known, files, removed, seen, conflicts } = ws;
-    await writeJsonAtomic(path.join(this.remoteDir(id), 'draft.json'), { baseVersion, policies, known, files, removed, seen, conflicts, updatedAt: Date.now() });
-    const used = new Set(Object.values(files).map((f) => f.sha1));
+    if (!Object.keys(ws.files).length && !ws.removed.length && !Object.keys(ws.policies).length && !Object.keys(ws.off).length) { await this.dropRemoteDraft(id); return; }
+    const { baseVersion, policies, known, files, removed, seen, conflicts, off } = ws;
+    await writeJsonAtomic(path.join(this.remoteDir(id), 'draft.json'), { baseVersion, policies, known, files, removed, seen, conflicts, off, updatedAt: Date.now() });
+    const used = new Set([...Object.values(files), ...Object.values(off)].map((f) => f.sha1));
     for (const n of await fsp.readdir(path.join(this.remoteDir(id), 'files')).catch(() => [])) if (!used.has(n)) await fsp.rm(this.remoteFile(id, n), { force: true }).catch(() => {});
   }
 
@@ -805,7 +810,8 @@ class Admin extends EventEmitter {
     }
     for (const [rel, f] of Object.entries(ws.files)) if (!files.has(rel)) put(rel, f, Boolean(f.local));
     ws.hash = Object.fromEntries([...files].map(([rel, f]) => [rel, { sha1: f.sha1, size: f.size }]));
-    return { files, candidates: [] };
+    const off = new Map(Object.entries(ws.off).map(([rel, f]) => [rel, { path: rel, file: rel + OFF_EXT, sha1: f.sha1, size: f.size || 0 }]));
+    return { files, off, candidates: [] };
   }
 
   remoteName(ws, rel) {
@@ -845,7 +851,9 @@ class Admin extends EventEmitter {
       const sha1 = await hashFile(abs);
       const dest = this.remoteFile(id, sha1);
       if (!(await exists(dest))) await fsp.copyFile(abs, dest);
-      this.remotePut(ws, rel, { sha1, size: (await fsp.stat(dest)).size, local: true });
+      const f = { sha1, size: (await fsp.stat(dest)).size, local: true };
+      if (OFF_RE.test(rel)) { ws.off[onName(rel)] = f; return; }
+      this.remotePut(ws, rel, f);
       delete ws.known[rel];
     });
     return ok.length;
@@ -866,6 +874,16 @@ class Admin extends EventEmitter {
       } else if (k?.url) items.push({ url: k.url, dest, sha1: f.sha1, size: f.size, label: path.basename(rel), force: true });
       if (k) ws.known[rel] = k;
       this.includeTop(ws, topOf(rel));
+    }
+    for (const [rel, f] of Object.entries(keyMap(r.off))) {
+      if (!MOD_RE.test(normalizeRel(rel) || '')) continue;
+      const dest = safeJoin(dir, rel) + OFF_EXT;
+      const k = r.known?.[rel];
+      if (f.local) {
+        await ensureDir(path.dirname(dest));
+        await fsp.copyFile(this.remoteFile(id, f.sha1), dest);
+      } else if (k?.url) items.push({ url: k.url, dest, sha1: f.sha1, size: f.size, label: path.basename(rel), force: true });
+      if (k && !ws.known[rel]) ws.known[rel] = k;
     }
     if (items.length) await downloadAll(items, { concurrency: 4 });
     for (const [rel, p] of Object.entries(keyMap(r.policies))) if (p !== inheritedPolicy(ws, rel)) ws.policies[rel] = p;
@@ -926,13 +944,18 @@ class Admin extends EventEmitter {
       if (sha1) found[i] = { path: rel, sha1, size: s.size, mtime: s.mtimeMs, abs };
     });
     const next = {};
+    const off = new Map();
     for (const f of found) {
       if (!f) continue;
       next[f.path] = { size: f.size, mtime: f.mtime, sha1: f.sha1 };
+      if (OFF_RE.test(f.path)) {
+        off.set(onName(f.path), { path: onName(f.path), file: f.path, sha1: f.sha1, size: f.size });
+        continue;
+      }
       files.set(f.path, { path: f.path, sha1: f.sha1, size: f.size, abs: f.abs });
     }
     ws.hash = next;
-    return { files, candidates };
+    return { files, off, candidates };
   }
 
   async diffWs(id, ws, scan) {
@@ -1055,7 +1078,16 @@ class Admin extends EventEmitter {
     const removed = diff.removed.map((rel) => ({
       path: rel, size: ws.base[rel].size || 0, title: ws.base[rel].title || null, icon: ws.base[rel].icon || null,
       ...(replaced.has(rel) ? { replacedBy: replaced.get(rel) } : {}),
+      ...(scan.off.has(rel) ? { disabled: true } : {}),
     }));
+    const disabled = [...scan.off.values()].map((f) => {
+      const m = infoOf(f.path, f.sha1);
+      return {
+        path: f.path, file: f.file, size: f.size, state: 'off', published: Boolean(ws.base?.[f.path]),
+        source: m?.url ? 'modrinth' : 'local',
+        title: m?.title || null, icon: m?.icon || null, versionName: m?.versionName || null,
+      };
+    });
     const candidates = [];
     for (const c of scan.candidates) {
       const s = sizes.get(c.name) || { size: 0, count: c.dir ? 0 : 1 };
@@ -1067,6 +1099,7 @@ class Admin extends EventEmitter {
       baseVersion: ws.baseVersion || 0,
       files,
       removed,
+      disabled,
       changes: { added: diff.added.size, modified: diff.modified.size, removed: diff.removed.length, total: diff.added.size + diff.modified.size + diff.removed.length },
       merge: diff.merge,
       mergeKept: diff.mergeKept,
@@ -1405,6 +1438,7 @@ class Admin extends EventEmitter {
     if (c.remote) {
       for (const p of paths) {
         const rel = normalizeRel(String(p).replace(/\/+$/, ''));
+        if (OFF_RE.test(rel || '')) { delete c.ws.off[onName(rel)]; continue; }
         const all = new Set([...Object.keys(c.ws.base), ...Object.keys(c.ws.files)]);
         for (const x of all) if (rel && (x === rel || x.startsWith(`${rel}/`))) this.remoteDrop(c.ws, x);
       }
@@ -1420,6 +1454,7 @@ class Admin extends EventEmitter {
       for (const rel of paths) {
         delete ws.files[rel];
         delete ws.policies[rel];
+        if (ws.base[rel]) delete ws.off[rel];
         ws.removed = ws.removed.filter((p) => p !== rel);
       }
       await c.save();
@@ -1431,6 +1466,11 @@ class Admin extends EventEmitter {
       const b = ws.base?.[rel];
       if (!b) { await this.trash(dir, rel); continue; }
       const dest = safeJoin(dir, rel);
+      const offFile = dest + OFF_EXT;
+      if (MOD_RE.test(rel) && !(await exists(dest)) && (await hashFile(offFile).catch(() => '')) === b.sha1) {
+        await renameRetry(offFile, dest);
+        continue;
+      }
       if (effPolicy(ws, rel) === 'merge') {
         const text = await this.baseText(id, rel);
         if (text != null) {
@@ -1450,6 +1490,60 @@ class Admin extends EventEmitter {
     const key = `ws:${id}`;
     const progress = this.startProgress(key, 'Recuperando archivos…');
     try { if (items.length) await downloadAll(items, { concurrency: 4, progress }); } finally { this.stopProgress(key); }
+    await this.saveWs(id, ws);
+    return { workspace: await this.wsStatus(id) };
+  }
+
+  async toggleMod(id, rel, on) {
+    const c = await this.editCtx(id);
+    const { ws, dir } = c;
+    const mod = normalizeRel(rel);
+    if (!mod || !MOD_RE.test(mod) || isCslPath(mod)) throw err('Solo se pueden apagar y encender los mods.');
+    const gone = () => err(c.remote ? 'Ese mod ya no está en la instancia. Pulsa «Comprobar».' : 'Ese mod ya no está en tu carpeta. Pulsa «Comprobar».', 'ENOENT');
+    const twice = () => err('Ya tienes encendido otro archivo con ese mismo nombre. Quita uno de los dos.', 'EEXIST');
+    const keep = (sha1) => {
+      const b = ws.base?.[mod];
+      if (b?.url && b.sha1 === sha1 && ws.known?.[mod]?.sha1 !== sha1) {
+        ws.known[mod] = { sha1, size: b.size, source: b.source, url: b.url, project: b.project, versionId: b.versionId, title: b.title, icon: b.icon, versionName: b.versionName };
+      }
+    };
+    if (c.remote) {
+      const cur = ws.files[mod] || (ws.removed.includes(mod) ? null : ws.base[mod]) || null;
+      if (on) {
+        const f = ws.off[mod];
+        if (!f) throw gone();
+        if (cur) throw twice();
+        delete ws.off[mod];
+        if (ws.base[mod]?.sha1 === f.sha1) ws.removed = ws.removed.filter((p) => p !== mod);
+        else this.remotePut(ws, mod, f);
+      } else {
+        if (!cur) throw gone();
+        keep(cur.sha1);
+        const f = { sha1: cur.sha1, size: cur.size || 0 };
+        const local = this.remoteFile(id, cur.sha1);
+        if (!ws.files[mod]?.local && ws.known[mod]?.sha1 !== cur.sha1 && !(await exists(local))) {
+          await ensureDir(path.dirname(local));
+          await downloadAll([{ url: await this.publishedUrl(id, cur), dest: local, sha1: cur.sha1, size: cur.size, label: path.basename(mod), force: true }], { concurrency: 1 });
+        }
+        if (await exists(local)) f.local = true;
+        this.remoteDrop(ws, mod);
+        ws.off[mod] = f;
+      }
+      await c.save();
+      return { workspace: await this.wsStatus(id) };
+    }
+    if (this.instances.running?.has(id) || this.instances.waiting?.has(id)) throw err('Cierra el juego antes de apagar o encender mods.', 'ERUNNING');
+    const file = safeJoin(dir, mod);
+    const [from, to] = on ? [file + OFF_EXT, file] : [file, file + OFF_EXT];
+    if (!(await exists(from))) throw gone();
+    if (await exists(to)) {
+      if (on) throw twice();
+      await this.trash(dir, mod + OFF_EXT);
+    }
+    if (!on) keep(ws.hash?.[mod]?.sha1 || (await hashFile(file)));
+    await renameRetry(from, to).catch((e) => {
+      throw ['EPERM', 'EBUSY', 'EACCES'].includes(e.code) ? err('Otro programa está usando ese mod. Si tienes el juego abierto, ciérralo y vuelve a intentarlo.', 'EBUSY') : e;
+    });
     await this.saveWs(id, ws);
     return { workspace: await this.wsStatus(id) };
   }
@@ -1879,7 +1973,7 @@ class Admin extends EventEmitter {
         this.pub.set(id, r.instance);
         this.manifests.set(id, { version, files });
         await this.discard(id);
-        await this.dropRemoteDraft(id);
+        await this.saveRemote(id, { ...ws, baseVersion: version, base: Object.fromEntries(files.map((e) => [e.path, e])), files: {}, removed: [], policies: {}, seen: {}, conflicts: [] });
         this.log.info(`Instancia publicada sin carpeta: ${id} v${version} (${todo.length} subidos)`);
         return r.instance;
       }
@@ -1890,7 +1984,7 @@ class Admin extends EventEmitter {
       }
       const now = (await this.instances.readState(id)) || st;
       const nws = { ...now.workspace, hash: ws.hash, baseVersion: version, base: Object.fromEntries(files.map((e) => [e.path, e])), localKeys, mergePick: {} };
-      for (const rel of Object.keys(nws.known || {})) if (!scan.files.has(rel)) delete nws.known[rel];
+      for (const rel of Object.keys(nws.known || {})) if (!scan.files.has(rel) && !scan.off.has(rel)) delete nws.known[rel];
       await this.instances.writeState(id, { ...now, workspace: nws, installedVersion: version, summary: r.instance, mc: meta.mc, loader: meta.loader });
       this.pub.set(id, r.instance);
       await this.discard(id);
@@ -2149,9 +2243,9 @@ class Admin extends EventEmitter {
   async testCopy(id) {
     await this.ensureServer();
     const pub = await this.fetchPublished(id);
-    if (!pub) throw err('Publica la instancia antes de probarla como jugador.', 'ENOTPUBLISHED');
+    if (!pub) throw err('Publica la instancia antes de jugar una copia.', 'ENOTPUBLISHED');
     const tid = `${id}~test`;
-    this.instances.install(tid).catch((e) => this.log.warn(`Copia de prueba de ${id}:`, e.message));
+    this.instances.install(tid).catch((e) => this.log.warn(`Copia de ${id}:`, e.message));
     return tid;
   }
 
@@ -2218,6 +2312,13 @@ class Admin extends EventEmitter {
     if (!ids.length || (await this.serverVersion().catch(() => 0)) < DISCORD_API) return [];
     const r = await this.call(`/v1/admin/discord/nicks?channels=${ids.join(',')}`, { timeout: 20000 });
     return Array.isArray(r.nicks) ? r.nicks : [];
+  }
+
+  async saveChangelog({ tag, body, base }) {
+    if ((await this.serverVersion({ fresh: true })) < CHANGELOG_API) throw err('Para guardar el changelog, primero actualiza el servidor (API 19): pega el código nuevo en Cloudflare y pulsa Deploy.', 'EOLDSERVER');
+    if (!this.can('changelog')) throw err('No tienes el permiso «Editar el changelog». Pídeselo a quien administra el panel web de Viciont Studios.', 'ENOPERM');
+    await this.call('/v1/admin/changelog', { method: 'PUT', json: { tag, body, base } });
+    return true;
   }
 
   async cleanStorage() {

@@ -19,6 +19,7 @@ const { Skins } = require('./services/skins');
 const { Media } = require('./services/media');
 const { Admin } = require('./services/admin');
 const { Updater } = require('./services/updater');
+const { Changelog } = require('./services/changelog');
 const { Telemetry } = require('./services/telemetry');
 const { Bridge } = require('./services/bridge');
 const vrpmod = require('./services/vrpmod');
@@ -74,6 +75,7 @@ function start() {
   const updater = new Updater({ log, settings });
   updater.canAutoCheck = () => !instances.anyRunning() && !instances.busy();
   const telemetry = new Telemetry({ accounts, backend, log, version: VERSION });
+  const changelog = new Changelog({ backend, log, file: paths.configFile('changelog.json') });
   const bridge = new Bridge({ instances, accounts, backend, log, version: VERSION });
   const track = (type, info) => { try { telemetry.track(type, info); } catch {} };
   const packKey = async (id, r) => {
@@ -83,7 +85,7 @@ function start() {
     if (ids.some((x) => !x)) return null;
     return ids.length === 1 ? ids[0] : crypto.createHash('sha1').update(ids.join('\n')).digest('hex');
   };
-  const instName = (id) => `${instances.remote.get(baseId(id))?.name || baseId(id)}${isTestId(id) ? ' (copia de prueba)' : ''}`;
+  const instName = (id) => `${instances.remote.get(baseId(id))?.name || baseId(id)}${isTestId(id) ? ' (copia)' : ''}`;
 
   const discord = new DiscordPresence({ log, version: VERSION });
   const presence = { view: 'home', instanceId: null, playing: null, downloading: null };
@@ -505,6 +507,7 @@ function start() {
       return { ...(await readJson(file, { name: 'Viciont Studios', founder: 'CrissyjuanxD', typing: [], socials: {} })), site };
     }
   });
+  on('app:changelog', (opts) => changelog.list({ fresh: opts?.fresh === true }));
   on('app:closeDecision', async (quit) => {
     if (!quit) return false;
     quitting = true;
@@ -716,6 +719,7 @@ function start() {
   on('admin:setModVersion', needEdit((id, rel, versionId) => admin.setModVersion(id, String(rel || ''), String(versionId || ''))));
   on('admin:rpKey', needEdit((id, action) => admin.rpKey(id, ['create', 'delete'].includes(action) ? action : 'get')));
   on('admin:rpMod', (mc, loader) => vrpmod.support(String(mc || '').slice(0, 40), String(loader || '').slice(0, 20)));
+  on('admin:toggleMod', needEdit((id, rel, onOff) => admin.toggleMod(id, String(rel || ''), onOff === true)));
   on('admin:setPolicy', needEdit((id, p, policy) => admin.setPolicy(id, p, policy)));
   on('admin:mergePick', needEdit((id, p, keys, value) => admin.mergePick(id, p, keys, Boolean(value))));
   on('admin:removeFiles', needEdit((id, list) => admin.removeFiles(id, list)));
@@ -792,6 +796,11 @@ function start() {
   on('admin:storage', needAdmin((opts) => admin.storage({ fresh: opts?.fresh === true })));
   on('admin:cleanStorage', needAdmin(() => admin.cleanStorage()));
   on('admin:cleanLogs', needAdmin((days) => admin.cleanLogs(days)));
+  on('admin:saveChangelog', needAdmin(async (tag, body) => {
+    const edit = await changelog.edit(String(tag || ''), String(body || ''));
+    await admin.saveChangelog(edit);
+    return changelog.list({ fresh: true });
+  }));
   on('admin:discord', needAdmin(() => admin.discordInfo()));
   on('admin:discordNicks', needAdmin((channels) => admin.discordNicks(channels)));
 

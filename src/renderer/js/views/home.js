@@ -1,8 +1,9 @@
-import { state, on, call } from '../api.js';
+import { state, on, call, shownInstances } from '../api.js';
 import { icon } from '../icons.js';
 import { esc, instIcon, instThumb, loaderLabel } from '../util.js';
 import { typeLoop, scramble, glitchImg } from '../fx.js';
 import { statusChip } from './instance.js';
+import { openChangelog, changelogUnseen } from '../changelog.js';
 
 export function render(root, _route, app) {
   app.scene.clear();
@@ -17,6 +18,7 @@ export function render(root, _route, app) {
           <p class="home__tagline"><span id="home-typing"></span><span class="caret"></span></p>
           <p class="home__welcome">Bienvenido${acc ? `, <b id="home-name">${esc(acc.name)}</b>` : ''}. Elige una instancia de la barra lateral o de la lista.</p>
         </div>
+        <button class="home__clog ${changelogUnseen() ? 'is-new' : ''}" id="home-clog" type="button" data-tip="Qué ha cambiado en las últimas versiones del launcher">${icon('history')}<span>Changelog</span><small>v${esc(state.info?.version || '')}</small></button>
       </div>
       <div class="home__section">
         <div class="section-head">
@@ -39,7 +41,7 @@ export function render(root, _route, app) {
   const renderList = () => {
     const grid = root.querySelector('#home-grid');
     const note = root.querySelector('#home-note');
-    const list = state.instances;
+    const list = shownInstances();
     const meta = state.instancesMeta;
     note.innerHTML = '';
     if (meta.error === 'EOFFLINE') note.innerHTML = `<div class="banner-note">${icon('alert')}<span>Sin conexión con el servidor. Se muestran las instancias que ya tienes instaladas.</span></div>`;
@@ -58,7 +60,7 @@ export function render(root, _route, app) {
               <span class="tag">${esc(i.mc || '')}</span>
               <span class="tag">${esc(loaderLabel(i.loader))}</span>
               ${i.visibility === 'private' ? `<span class="tag">${icon('lock')} privada</span>` : ''}
-              ${i.test ? `<span class="tag tag--test">${icon('eye')} prueba</span>` : ''}
+              ${i.test ? `<span class="tag tag--test">${icon('copy')} copia</span>` : ''}
               ${i.workspace ? `<span class="tag" data-tip="Sincronizada con tu carpeta">${icon('refresh')}</span>` : ''}
             </div>
           </div>
@@ -71,6 +73,10 @@ export function render(root, _route, app) {
     if (card) app.go({ name: 'instance', id: card.dataset.id });
     const s = e.target.closest('[data-social]');
     if (s) call('app:openExternal', s.dataset.social).catch(() => {});
+  });
+  root.querySelector('#home-clog').addEventListener('click', (e) => {
+    e.currentTarget.classList.remove('is-new');
+    openChangelog();
   });
   root.querySelector('#home-refresh').addEventListener('click', async (e) => {
     const btn = e.currentTarget;

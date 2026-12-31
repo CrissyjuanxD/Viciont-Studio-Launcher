@@ -1,4 +1,4 @@
-import { call, on, emit, state, setInstances, instance } from './api.js';
+import { call, on, emit, state, setInstances, instance, baseOf, copyOf, shownInstances, leaveRoute } from './api.js';
 import { icon, hydrateIcons } from './icons.js';
 import { esc, instIcon, mediaUrl, isVideo, bytes, speed } from './util.js';
 import { initTooltips, toast, toastError, confirm, menu, anyModalOpen } from './ui.js';
@@ -12,6 +12,7 @@ import * as skinsView from './views/skins.js';
 import * as adminView from './views/admin.js';
 import { openSettings } from './views/settings.js';
 import { crashModal } from './views/instance.js';
+import { openChangelog } from './changelog.js';
 
 const VIEWS = { home: homeView, instance: instanceView, skins: skinsView, admin: adminView };
 const $ = (id) => document.getElementById(id);
@@ -172,16 +173,18 @@ const app = {
 
 function paintRail() {
   const list = $('rail-list');
-  const items = state.instances;
-  list.innerHTML = items.map((i) => {
-    const p = state.progress.get(i.id);
-    const sub = { installing: `Descargando${p?.percent != null ? ` ${Math.floor(p.percent)}%` : '…'}`, update: 'Actualización disponible', running: 'Jugando ahora', installed: 'Lista para jugar', 'not-installed': 'Sin descargar', launching: 'Iniciando…' }[i.status] || '';
-    const ring = i.status === 'installing'
+  const active = (i) => ['installing', 'launching', 'running'].includes(i?.status);
+  list.innerHTML = shownInstances().map((i) => {
+    const copy = i.test || active(i) || !active(copyOf(i.id)) ? null : copyOf(i.id);
+    const { id: shownId, status } = copy || i;
+    const p = state.progress.get(shownId);
+    const sub = { installing: `Descargando${p?.percent != null ? ` ${Math.floor(p.percent)}%` : '…'}`, update: 'Actualización disponible', running: 'Jugando ahora', installed: 'Lista para jugar', 'not-installed': 'Sin descargar', launching: 'Iniciando…' }[status] || '';
+    const ring = status === 'installing'
       ? `<svg class="rail-inst__ring" viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="30"/><circle class="fgc" cx="32" cy="32" r="30" stroke-dasharray="188.5" stroke-dashoffset="${188.5 * (1 - (p?.percent || 0) / 100)}"/></svg>` : '';
-    const badge = i.status === 'update' ? '<span class="rail-inst__badge"></span>' : i.status === 'running' ? '<span class="rail-inst__badge is-running"></span>' : '';
-    const tip = `${i.name}${i.test ? ' · copia de prueba' : ''}`;
-    const tipSub = i.workspace && i.status === 'installed' ? 'Tu carpeta sincronizada' : sub;
-    return `<button class="rail-inst" type="button" data-inst="${esc(i.id)}" data-tip="${esc(tip)}" data-tip-sub="${esc(tipSub)}" aria-label="${esc(tip)}"><span class="rail-inst__img">${instIcon(i)}</span>${ring}${badge}${i.test ? '<span class="rail-inst__tag">P</span>' : ''}</button>`;
+    const badge = status === 'update' ? '<span class="rail-inst__badge"></span>' : status === 'running' ? '<span class="rail-inst__badge is-running"></span>' : '';
+    const tip = `${i.name}${i.test ? ' · copia' : ''}`;
+    const tipSub = copy ? `Copia: ${sub}` : i.workspace && status === 'installed' ? 'Tu carpeta sincronizada' : sub;
+    return `<button class="rail-inst" type="button" data-inst="${esc(i.id)}" data-shown="${esc(shownId)}" data-tip="${esc(tip)}" data-tip-sub="${esc(tipSub)}" aria-label="${esc(tip)}"><span class="rail-inst__img">${instIcon(i)}</span>${ring}${badge}</button>`;
   }).join('');
   paintRailActive();
 }
@@ -191,14 +194,14 @@ function paintRailActive() {
   $('rail-home').classList.toggle('is-active', r.name === 'home');
   $('rail-skins').classList.toggle('is-active', r.name === 'skins');
   $('rail-admin').classList.toggle('is-active', r.name === 'admin');
-  document.querySelectorAll('.rail-inst').forEach((b) => b.classList.toggle('is-active', r.name === 'instance' && b.dataset.inst === r.id));
+  document.querySelectorAll('.rail-inst').forEach((b) => b.classList.toggle('is-active', r.name === 'instance' && [r.id, baseOf(r.id)].includes(b.dataset.inst)));
 }
 
 function updateRailProgress(p) {
-  const b = document.querySelector(`.rail-inst[data-inst="${CSS.escape(p.id)}"]`);
+  const b = document.querySelector(`.rail-inst[data-shown="${CSS.escape(p.id)}"]`);
   const c = b?.querySelector('.fgc');
   if (c && p.percent != null) c.setAttribute('stroke-dashoffset', String(188.5 * (1 - p.percent / 100)));
-  if (b && p.percent != null) b.dataset.tipSub = `Descargando ${Math.floor(p.percent)}%`;
+  if (b && p.percent != null) b.dataset.tipSub = `${b.dataset.inst === p.id ? '' : 'Copia: '}Descargando ${Math.floor(p.percent)}%`;
 }
 
 function paintTitlebar() {
@@ -475,12 +478,12 @@ on('instances', () => {
   setTimeout(askPull, 800);
   paintRail();
   paintTitlebar();
-  if (state.route.name === 'instance' && !instance(state.route.id)) app.go({ name: 'home' });
+  if (state.route.name === 'instance' && !instance(state.route.id)) app.go(leaveRoute(state.route.id));
 });
 on('progress', updateRailProgress);
 on('task-done', (d) => {
   const inst = instance(d.id);
-  const name = inst?.name || d.id;
+  const name = `${inst?.name || baseOf(d.id)}${inst?.test ? ' (copia)' : ''}`;
   if (d.ok && d.kind !== 'launch') toast(`${name} está lista para jugar.`, { kind: 'success', actions: state.route.id === d.id ? [] : [{ label: 'Ver', onClick: () => app.go({ name: 'instance', id: d.id }) }] });
   else if (d.cancelled) toast(`Descarga de ${name} pausada. Continuará donde se quedó.`);
   else if (!d.ok) toast(`No se pudo instalar ${name}: ${d.error}`, { kind: 'error', timeout: 9000, actions: [{ label: 'Reintentar', onClick: () => call('instances:install', d.id) }] });
@@ -603,7 +606,7 @@ async function boot() {
       kind: 'error', timeout: 12000, actions: [{ label: 'Ir a la descarga', onClick: () => call('app:openDownload').catch(toastError) }],
     });
   }
-  if (state.info?.justUpdated) setTimeout(() => toast(`Launcher actualizado a la versión ${state.info.version}.`, { kind: 'success', timeout: 6000 }), 1200);
+  if (state.info?.justUpdated) setTimeout(() => toast(`Launcher actualizado a la versión ${state.info.version}.`, { kind: 'success', timeout: 8000, actions: [{ label: 'Ver cambios', onClick: openChangelog }] }), 1200);
 }
 
 boot();

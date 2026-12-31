@@ -903,12 +903,133 @@ test('una instancia sin sincronizar se ve, se edita y se publica, y al sincroniz
   await a.publish('mia', { base: 6 });
   assert.equal(srv.posts.at(-1), 'DELETE');
 
+  srv.api = 17;
+  a.publishedUrl = async (id, b) => `blob:${b.sha1}`;
+  Object.assign(f.bodies, { [`blob:${sha('b2')}`]: 'b2', [`blob:${sha('nuevo')}`]: 'nuevo' });
+  await a.toggleMod('mia', 'mods/nuevo.jar', false);
+  await a.toggleMod('mia', 'mods/b.jar', false);
+  w = (await a.toggleMod('mia', 'mods/nuevo.jar', true)).workspace;
+  assert.deepEqual([w.disabled.map((x) => x.path), w.changes.removed, w.changes.total], [['mods/b.jar'], 1, 1]);
+  await a.publish('mia', { base: srv.version });
+  assert.ok(!srv.files.some((x) => x.path.startsWith('mods/b.jar')));
+  assert.ok(srv.files.some((x) => x.path === 'mods/nuevo.jar'));
+  w = await a.wsStatus('mia');
+  assert.deepEqual([w.disabled.map((x) => [x.path, x.published]), w.changes.total], [[['mods/b.jar', false]], 0]);
+  w = (await a.toggleMod('mia', 'mods/b.jar', true)).workspace;
+  assert.deepEqual([w.disabled.length, w.changes.added], [0, 1]);
+  await a.toggleMod('mia', 'mods/b.jar', false);
+
   await a.addLocal('mia', [path.join(own, 'x.json')], 'config/sub');
   await a.removeFiles('mia', ['mods/c.jar']);
   fs.writeFileSync(path.join(f.game, 'mods/c.jar'), 'c');
-  f.setWorkspace({ baseVersion: 7, base: Object.fromEntries(srv.files.map((x) => [x.path, x])) });
+  f.setWorkspace({ baseVersion: srv.version, base: Object.fromEntries(srv.files.map((x) => [x.path, x])) });
   await a.applyRemote('mia', await a.readRemote('mia'));
   assert.equal(fs.readFileSync(path.join(f.game, 'config/sub/x.json'), 'utf8'), '{"k":1}');
   assert.deepEqual(f.trashed, ['mods/c.jar']);
+  assert.equal(fs.readFileSync(path.join(f.game, 'mods/b.jar.disabled'), 'utf8'), 'b2');
   assert.equal(await a.readRemote('mia'), null);
+});
+
+test('apagar un mod no lo borra: deja de publicarse, conserva sus datos y al encenderlo vuelve igual', async (t) => {
+  const f = adminFixture(t, {}, { 'mods/a.jar': 'a', 'mods/b.jar': 'b', 'mods/CustomSkinLoader_Fabric.jar': 'csl', 'config/x.jar': 'x' });
+  f.setWorkspace({ base: { 'mods/a.jar': { path: 'mods/a.jar', sha1: sha1('a'), size: 1, source: 'modrinth', url: 'https://cdn.test/a.jar', project: 'pa', title: 'Mod A', policy: 'always' } } });
+  const at = (rel) => path.join(f.game, ...rel.split('/'));
+  await f.admin.wsStatus('demo');
+  let w = (await f.admin.toggleMod('demo', 'mods/a.jar', false)).workspace;
+  assert.deepEqual([fs.existsSync(at('mods/a.jar')), fs.readFileSync(at('mods/a.jar.disabled'), 'utf8')], [false, 'a']);
+  assert.ok(!w.files.some((x) => x.path.startsWith('mods/a.jar')));
+  assert.deepEqual(w.disabled.map((x) => [x.path, x.file, x.title, x.published, x.source]), [['mods/a.jar', 'mods/a.jar.disabled', 'Mod A', true, 'modrinth']]);
+  assert.deepEqual(w.removed.map((x) => [x.path, x.disabled]), [['mods/a.jar', true]]);
+  fs.writeFileSync(at('mods/a.jar'), 'otra');
+  await assert.rejects(f.admin.toggleMod('demo', 'mods/a.jar', true), { code: 'EEXIST' });
+  fs.rmSync(at('mods/a.jar'));
+  w = (await f.admin.toggleMod('demo', 'mods/a.jar', true)).workspace;
+  assert.deepEqual([w.disabled.length, w.removed.length, w.changes.total - w.changes.added], [0, 0, 0]);
+  assert.equal(w.files.find((x) => x.path === 'mods/a.jar').source, 'modrinth');
+
+  await f.admin.toggleMod('demo', 'mods/a.jar', false);
+  await f.admin.restoreFiles('demo', ['mods/a.jar']);
+  assert.equal(fs.readFileSync(at('mods/a.jar'), 'utf8'), 'a');
+  assert.equal(f.downloads.length, 0);
+
+  await f.admin.toggleMod('demo', 'mods/b.jar', false);
+  await f.admin.removeFiles('demo', ['mods/b.jar.disabled']);
+  assert.deepEqual(f.trashed, ['mods/b.jar.disabled']);
+  for (const bad of ['config/x.jar', 'mods/CustomSkinLoader_Fabric.jar', '../a.jar', 'mods/sub/a.jar']) await assert.rejects(f.admin.toggleMod('demo', bad, false), /Solo se pueden/);
+  await assert.rejects(f.admin.toggleMod('demo', 'mods/nada.jar', false), { code: 'ENOENT' });
+  f.admin.instances.running = new Map([['demo', {}]]);
+  await assert.rejects(f.admin.toggleMod('demo', 'mods/a.jar', false), { code: 'ERUNNING' });
+  assert.ok(fs.existsSync(at('mods/a.jar')));
+});
+
+test('se retira la fuente de capas de Cosmetica sin tocar las demás ni reescribir de más', async (t) => {
+  const dir = temp(t);
+  const file = path.join(dir, 'CustomSkinLoader', 'CustomSkinLoader.json');
+  fs.mkdirSync(path.dirname(file));
+  const mojang = { name: 'Mojang', type: 'MojangAPI' };
+  const ours = { name: 'ViciontStudio', type: 'CustomSkinAPI', root: 'https://api.test/csl/' };
+  const cosmetica = { name: 'Cosmetica', type: 'Legacy', cape: 'https://api.cosmetica.cc/get/cloak?username={USERNAME}' };
+  const write = (loadlist) => fs.writeFileSync(file, JSON.stringify({ version: '15', loadlist }));
+  const { configure } = load('src/main/services/csl.js', { './modrinth': {} });
+  write([ours, mojang, cosmetica]);
+  await configure(dir, 'https://api.test');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { version: '15', loadlist: [ours, mojang] });
+  const before = fs.statSync(file).mtimeMs;
+  await configure(dir, 'https://api.test/');
+  assert.equal(fs.statSync(file).mtimeMs, before);
+  write([mojang, cosmetica]);
+  await configure(dir, '');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).loadlist, [mojang]);
+});
+
+test('el changelog junta GitHub con las correcciones y respeta lo que se cambie directamente en GitHub', async (t) => {
+  const gh = Array.from({ length: 14 }, (_, i) => ({ tag_name: `v1.5.${i}`, published_at: '2026-12-01T00:00:00Z', body: `nota ${i}\r\n` }));
+  gh.push({ tag_name: 'v1.6.0', draft: true, body: 'borrador' }, { tag_name: 'prueba', body: 'x' });
+  const f = { edits: [], down: false, sent: [] };
+  const { Changelog, hashBody } = load('src/main/services/changelog.js', {
+    '../util/net': { request: async (url, o) => {
+      f.sent.push(o.headers['If-None-Match'] || null);
+      if (f.down) throw new Error('sin red');
+      return o.headers['If-None-Match'] && f.same ? { status: 304 } : { status: 200, data: gh, headers: new Headers({ etag: 'W/"1"' }) };
+    } },
+  });
+  const file = path.join(temp(t), 'changelog.json');
+  const make = () => new Changelog({ log, file, backend: { configured: () => true, call: async () => ({ edits: f.edits }) } });
+  const c = make();
+  let r = await c.list();
+  assert.deepEqual(r.releases.map((x) => x.version), ['1.5.13', '1.5.12', '1.5.11', '1.5.10', '1.5.9', '1.5.8', '1.5.7', '1.5.6', '1.5.5', '1.5.4']);
+  assert.equal(r.releases[0].body, 'nota 13');
+  const e = await c.edit('v1.5.13', 'corregida\r\n');
+  assert.deepEqual(e, { tag: 'v1.5.13', body: 'corregida', base: hashBody('nota 13') });
+  f.edits = [{ tag: e.tag, body: e.body, bases: [e.base], at: 1 }];
+  f.same = true;
+  r = await c.list({ fresh: true });
+  assert.equal(r.releases[0].body, 'corregida');
+  assert.equal(f.sent.at(-1), 'W/"1"');
+  gh[13].body = 'cambiada en GitHub';
+  f.same = false;
+  assert.equal((await c.list({ fresh: true })).releases[0].body, 'cambiada en GitHub');
+  f.down = true;
+  r = await make().list({ fresh: true });
+  assert.deepEqual([r.stale, r.releases.length], [true, 10]);
+  await assert.rejects(c.edit('v1.5.0', 'x'), /últimas 10/);
+  await assert.rejects(c.edit('v1.5.13', '  '), /vacío/);
+});
+
+test('las líneas del changelog se leen y se guardan sin perder el apartado de descargas', async () => {
+  const src = fs.readFileSync(path.join(root, 'src/renderer/js/changelog.js'), 'utf8').replace(/^import .*$/gm, '');
+  const { parseNotes, buildNotes } = await import(`data:text/javascript,${encodeURIComponent(src)}`);
+  const dir = path.join(root, 'docs/releases');
+  for (const n of fs.readdirSync(dir)) {
+    const body = fs.readFileSync(path.join(dir, n), 'utf8').replace(/\r\n/g, '\n');
+    const p = parseNotes(body);
+    const again = buildNotes(p);
+    assert.deepEqual(parseNotes(again), p, n);
+    assert.equal(again.replace(/\s+/g, ' ').trim(), body.replace(/\s+/g, ' ').trim(), n);
+  }
+  const p = parseNotes('# T 1.6.0\n\n## Mejoras\n\n- Una.\n- Dos\n  sigue.\n\nTexto.\n\n## Descargar\n\nEnlaces\n');
+  assert.deepEqual(p.rows.map((r) => [r.t, r.text]), [['h', 'Mejoras'], ['li', 'Una.'], ['li', 'Dos sigue.'], ['p', 'Texto.']]);
+  p.rows.splice(1, 1);
+  p.rows.push({ t: 'li', text: 'Nueva' }, { t: 'li', text: ' ' });
+  assert.equal(buildNotes(p), '# T 1.6.0\n\n## Mejoras\n\n- Dos sigue.\n\nTexto.\n\n- Nueva\n\n## Descargar\n\nEnlaces\n');
 });

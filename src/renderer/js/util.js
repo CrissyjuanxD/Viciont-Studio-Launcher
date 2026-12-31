@@ -34,9 +34,11 @@ function linkify(html) {
   });
 }
 
+export const richLine = (s) => linkify(esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(PINK_RE, '<span class="pink">$1</span>'));
+
 export function richText(text) {
   const parts = String(text || '').trim().split(/\n{2,}/).filter(Boolean);
-  return parts.map((p) => `<p>${linkify(esc(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(PINK_RE, '<span class="pink">$1</span>')).replace(/\n/g, '<br>')}</p>`).join('');
+  return parts.map((p) => `<p>${richLine(p).replace(/\n/g, '<br>')}</p>`).join('');
 }
 
 export function bytes(n, digits = 1) {

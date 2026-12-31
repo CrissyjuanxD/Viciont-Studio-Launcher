@@ -3,6 +3,7 @@ import { icon, hydrateIcons } from '../icons.js';
 import { esc, bytes, speed, duration, coverMini, mediaUrl, isVideo, loaderLabel, LOADER_NAMES, timeAgo, debounce, fileManager, richText } from '../util.js';
 import { modal, toast, toastError, confirm, menu, busy, anyModalOpen } from '../ui.js';
 import { diffLines, prettyIfJson } from '../linediff.js';
+import { changelogEditor } from '../changelog.js';
 
 const FOLDERS = [
   ['mods', 'Mods', 'package'],
@@ -24,6 +25,7 @@ const fileIcon = (p) => (FOLDERS.find(([dir]) => dir && p.startsWith(`${dir}/`))
 const FOLDED = new Map();
 const CHUNK = 120;
 const FOLD_MIN = 300;
+const MOD_RE = /^mods\/[^/]+\.jar$/i;
 const UPD_RE = /^(mods|resourcepacks|shaderpacks|datapacks)\/.+\.(jar|zip)$/i;
 const byPath = new Intl.Collator();
 const CHANGES_MAX = 400;
@@ -52,7 +54,7 @@ const denied = (need) => {
 };
 
 const RO_SEL = ['apply-version', 'modrinth', 'upload', 'upload-folder', 'content-more'].map((a) => `[data-act="${a}"]`)
-  .concat(['[data-rpkey]', '[data-l]', '[data-pick]', '[data-clear]', '[data-policy]', '[data-restore]', '[data-del]', '[data-incl]', '[data-excl]', '[data-v]', '.media-pick']).join(', ');
+  .concat(['[data-rpkey]', '[data-l]', '[data-pick]', '[data-clear]', '[data-policy]', '[data-restore]', '[data-del]', '[data-toggle]', '[data-incl]', '[data-excl]', '[data-v]', '.media-pick']).join(', ');
 
 const slugify = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
@@ -79,7 +81,8 @@ function renderList(root, app) {
 
   const paintHead = () => {
     const box = root.querySelector('#adm-head');
-    box.innerHTML = `${can('players') ? `<button class="btn" type="button" data-act="players">${icon('users')}Jugadores</button>` : ''}
+    box.innerHTML = `${can('changelog') ? `<button class="btn" type="button" data-act="changelog" data-tip="Edita lo que sale en el Changelog del inicio">${icon('history')}Changelog</button>` : ''}
+      ${can('players') ? `<button class="btn" type="button" data-act="players">${icon('users')}Jugadores</button>` : ''}
       ${can('create') ? `<button class="btn btn--primary" type="button" data-act="new">${icon('plus')}Nueva instancia</button>` : `<button class="btn btn--primary is-ro" type="button" data-act="new" data-tip="${NEED_CREATE}">${icon('lock')}Nueva instancia</button>`}`;
     hydrateIcons(box);
   };
@@ -147,6 +150,7 @@ function renderList(root, app) {
       if (can('create')) newInstanceModal(app); else denied(NEED_CREATE);
     }
     if (b.dataset.act === 'players' && can('players')) playersModal();
+    if (b.dataset.act === 'changelog' && can('changelog')) changelogEditor();
     if (b.dataset.act === 'storage' && storage) storageModal(storage, { reload: () => loadStorage(true), onChange: load });
   });
   load();
@@ -613,7 +617,7 @@ function renderEditor(root, id, app, route = {}) {
           <div style="min-width:0;flex:1"><div class="title-md">${esc(d.meta.name)}</div>
             <div class="acard__meta" style="margin-top:4px"><span class="tag mono">${esc(d.id)}</span>${d.baseVersion ? `<span class="tag">publicada v${d.baseVersion}</span>` : '<span class="chip chip--hot">nueva</span>'}<span class="tag">${esc(d.meta.mc)} · ${esc(loaderLabel(d.meta.loader))}</span>${w.synced ? `<span class="tag">${icon('refresh')} sincronizada</span>` : ''}${ro() ? `<span class="tag tag--ro">${icon('lock')} solo lectura</span>` : ''}</div></div>
           ${w.synced ? `<button class="btn btn--sm btn--ghost" type="button" data-act="play-ws" data-tip="Juega con tu carpeta para probar los cambios">${icon('play')}Jugar</button>` : ''}
-          ${d.baseVersion ? `<button class="btn btn--sm btn--ghost" type="button" data-act="test" data-tip="Instala otra copia como la de un jugador para probar las actualizaciones">${icon('eye')}Copia de prueba</button>` : ''}
+          ${d.baseVersion ? `<button class="btn btn--sm btn--ghost" type="button" data-act="test" data-tip="Otra copia igual que la de un jugador, aparte de tu carpeta">${icon('copy')}Jugar una copia</button>` : ''}
           <button class="btn btn--sm btn--ghost" type="button" data-act="more">${icon('more')}</button>
         </div>
         <div class="editor__tabs">
@@ -636,7 +640,7 @@ function renderEditor(root, id, app, route = {}) {
     const files = w.files || [];
     const ch = w.changes || { total: 0 };
     const pending = ch.total > 0 || d.dirtyMeta;
-    info.innerHTML = `${listed() ? `<span><b>${files.length}</b> archivos</span><span><b>${bytes(files.reduce((a, f) => a + (f.size || 0), 0))}</b></span><span><b>${files.filter((f) => f.path.startsWith('mods/')).length}</b> mods</span>` : '<span>Sin sincronizar en este PC</span>'}
+    info.innerHTML = `${listed() ? `<span><b>${files.length}</b> archivos</span><span><b>${bytes(files.reduce((a, f) => a + (f.size || 0), 0))}</b></span><span><b>${files.filter((f) => f.path.startsWith('mods/')).length}</b> mods${w.disabled?.length ? ` · ${w.disabled.length} apagado${w.disabled.length === 1 ? '' : 's'}` : ''}</span>` : '<span>Sin sincronizar en este PC</span>'}
       ${pending ? `<button type="button" class="chip chip--hot" data-act="changes" data-tip="Ver qué cambió">${ch.total ? `${ch.total} cambio(s) de archivos` : ''}${ch.total && d.dirtyMeta ? ' + ' : ''}${d.dirtyMeta && d.baseVersion ? 'textos o permisos' : ''}${!d.baseVersion ? 'sin publicar' : ''}</button>` : `<span>${icon('check')} Todo publicado</span>`}
       <span>${d.meta.visibility === 'private' ? `${icon('lock')} privada${d.meta.listed ? ' visible' : ''}${d.accessHidden ? (d.meta.discord?.length ? ' · Discord' : '') : ` · ${d.meta.allow.length} nick(s)${d.meta.discord?.length ? ' + Discord' : ''}`}` : `${icon('globe')} pública`}</span>`;
     const acts = root.querySelector('#ed-actions');
@@ -818,7 +822,7 @@ function renderEditor(root, id, app, route = {}) {
         </div>
         <div class="files__summary">${ch.total
           ? `${icon('alert')}<span><b>${ch.total}</b> cambio(s) sin publicar:</span>${ch.added ? `<button type="button" class="state state--added ${only === 'added' ? 'is-on' : ''}" data-only="added" data-tip="Ver solo estos">${ch.added} nuevo(s)</button>` : ''}${ch.modified ? `<button type="button" class="state state--modified ${only === 'modified' ? 'is-on' : ''}" data-only="modified" data-tip="Ver solo estos">${ch.modified} modificado(s)</button>` : ''}${ch.removed ? `<button type="button" class="state state--removed ${only === 'removed' ? 'is-on' : ''}" data-only="removed" data-tip="Ver solo estos">${ch.removed} se quitará(n)</button>` : ''}${only ? `<button type="button" class="chip chip--add" data-only="">${icon('close')}Mostrar todo</button>` : ''}<button class="btn btn--sm" type="button" data-act="changes">${icon('eye')}Ver cambios</button>`
-          : w.remote ? `${icon('check')}<span>Es el contenido de la versión publicada (v${d.baseVersion}), sin cambios tuyos.</span>` : `${icon('check')}<span>Tu carpeta está igual que la versión ${d.baseVersion ? `publicada (v${d.baseVersion})` : 'guardada'}.</span>`}<span class="files__upd" id="fupd"></span></div>
+          : w.remote ? `${icon('check')}<span>Es el contenido de la versión publicada (v${d.baseVersion}), sin cambios tuyos.</span>` : `${icon('check')}<span>Tu carpeta está igual que la versión ${d.baseVersion ? `publicada (v${d.baseVersion})` : 'guardada'}.</span>`}${w.disabled?.length ? `<button type="button" class="state state--off ${only === 'off' ? 'is-on' : ''}" data-only="off" data-tip="${only === 'off' ? 'Mostrar todo' : 'Ver solo estos'}">${w.disabled.length} apagado(s)</button>` : ''}<span class="files__upd" id="fupd"></span></div>
         <div id="flist"></div>
       </div>
       ${w.remote ? '' : `<div class="panel" style="margin-top:14px">
@@ -984,7 +988,19 @@ function renderEditor(root, id, app, route = {}) {
   const stateBadge = (f) => (f.replaces ? '<span class="state state--modified">Actualizado</span>'
     : f.state === 'added' ? '<span class="state state--added">Nuevo</span>' : f.state === 'modified' ? '<span class="state state--modified">Modificado</span>' : '');
 
+  const offRow = (f, ic, w) => `<div class="frow frow--off">
+      <div class="frow__icon">${f.icon ? `<img src="${esc(f.icon)}" alt="" loading="lazy">` : icon(ic)}</div>
+      <div class="frow__name"><b>${esc(f.title || f.path.split('/').pop())}</b><small>${esc(f.path)}${f.versionName ? ` · ${esc(f.versionName)}` : ''}</small></div>
+      <span class="frow__badges"><span class="state state--off" data-tip="${f.published ? 'Los jugadores lo tendrán hasta que publiques la próxima versión' : 'Los jugadores no lo tienen'}" data-tip-sub="${f.published ? 'Enciéndelo si no quieres quitárselo' : 'Enciéndelo y publica para dárselo'}">Apagado</span></span>
+      <span class="frow__size">${bytes(f.size || 0)}</span>
+      <span class="field__row" style="gap:2px">
+        <button class="tgl" type="button" role="switch" aria-checked="false" aria-label="Encender" data-toggle="${esc(f.path)}" data-on="1" data-tip="Encender"></button>
+        <button class="icon-btn is-danger" type="button" data-del="${esc(f.file)}" data-tip="${w.remote ? 'Quitar' : 'Quitar (va a la Papelera)'}">${icon('trash')}</button>
+      </span>
+    </div>`;
+
   const fileRow = (f, ic, w, pubList) => {
+    if (f.state === 'off') return offRow(f, ic, w);
     const u = pubList ? null : upd.files[f.path];
     const name = f.title || u?.title || f.path.split('/').pop();
     const pic = f.icon || u?.icon;
@@ -1002,6 +1018,7 @@ function renderEditor(root, id, app, route = {}) {
         ${f.state !== 'same' && canDiff(f) ? `<button class="icon-btn" type="button" data-fdiff="${esc(f.path)}" data-tip="${f.state === 'added' ? 'Ver su contenido' : 'Ver qué cambió'}">${icon('eye')}</button>` : ''}
         <button class="icon-btn" type="button" data-policy="${esc(f.path)}" data-tip="${esc(POLICY[f.policy]?.label || '')}">${icon(POLICY[f.policy]?.icon || 'refresh')}</button>
         ${f.state !== 'same' && d.baseVersion ? `<button class="icon-btn" type="button" data-restore="${esc(f.path)}" data-tip="${f.state === 'added' ? 'Quitar (no estaba publicado)' : 'Deshacer: dejarlo como está publicado'}">${icon('history')}</button>` : ''}
+        ${!pubList && MOD_RE.test(f.path) ? `<button class="tgl is-on" type="button" role="switch" aria-checked="true" aria-label="Apagar" data-toggle="${esc(f.path)}" data-on="0" data-tip="Apagar" data-tip-sub="No se borra: deja de cargarse y no se publica"></button>` : ''}
         ${pubList ? '' : `<button class="icon-btn is-danger" type="button" data-del="${esc(f.path)}" data-tip="${w.remote ? 'Quitar' : 'Quitar (va a la Papelera)'}">${icon('trash')}</button>`}
       </span>
     </div>`;
@@ -1054,12 +1071,12 @@ function renderEditor(root, id, app, route = {}) {
     moreObs?.disconnect();
     const pubList = !listed();
     const w = pubList ? { files: (d.publishedFiles || []).map((f) => ({ ...f, state: 'same' })), removed: [] } : ws();
-    const all = w.files || [];
+    const all = [...(w.files || []), ...(w.disabled || [])];
     const titleOf = (f) => f.title || (pubList ? '' : upd.files[f.path]?.title) || '';
     const match = (f) => !filter || f.path.toLowerCase().includes(filter) || titleOf(f).toLowerCase().includes(filter);
     const pick = (f) => !only || (only === 'updates' ? Boolean(!pubList && upd.files[f.path]?.latest) : f.state === only);
     const files = only === 'removed' ? [] : all.filter((f) => match(f) && pick(f));
-    const removed = !only || only === 'removed' ? (w.removed || []).filter(match) : [];
+    const removed = !only || only === 'removed' ? (w.removed || []).filter((f) => match(f) && (only || !f.disabled)) : [];
     if (!all.length && !(w.removed || []).length) {
       list.innerHTML = `<div class="empty" style="margin:14px;border-radius:12px">${icon('package')}<h3>Carpeta vacía</h3><p>${ro() ? 'Todavía no hay archivos en esta carpeta.' : 'Busca mods en Modrinth, añade tus archivos, importa una instancia o abre la carpeta y pon ahí lo que quieras.'}</p></div>`;
       hydrateIcons(list);
@@ -1084,7 +1101,7 @@ function renderEditor(root, id, app, route = {}) {
         ${removed.map((f) => `<div class="frow frow--removed">
           <div class="frow__icon">${f.icon ? `<img src="${esc(f.icon)}" alt="" loading="lazy">` : icon('file')}</div>
           <div class="frow__name"><b>${esc(f.title || f.path.split('/').pop())}</b><small>${esc(f.path)}${f.replacedBy ? ` · se cambia por la ${esc(f.replacedBy.versionName || 'versión nueva')}` : ''}</small></div>
-          <span class="frow__badges"><span class="state state--removed">Se quitará</span></span>
+          <span class="frow__badges">${f.disabled ? '<span class="state state--off">Apagado</span>' : ''}<span class="state state--removed">Se quitará</span></span>
           <span class="frow__size">${bytes(f.size || 0)}</span>
           <span class="field__row" style="gap:2px">${canDiff(f) ? `<button class="icon-btn" type="button" data-fdiff="${esc(f.path)}" data-tip="Ver lo que se quita">${icon('eye')}</button>` : ''}<button class="icon-btn" type="button" data-restore="${esc(f.path)}" data-tip="Recuperar">${icon('history')}</button></span>
         </div>`).join('')}
@@ -1354,6 +1371,14 @@ function renderEditor(root, id, app, route = {}) {
     }
   };
 
+  const redraw = () => {
+    const y = root.scrollTop;
+    const typing = document.activeElement?.id === 'ffilter';
+    drawTab();
+    if (root.scrollTop !== y) { root.style.scrollBehavior = 'auto'; root.scrollTop = y; root.style.scrollBehavior = ''; }
+    if (typing) root.querySelector('#ffilter')?.focus();
+  };
+
   let scanAt = 0;
   let scanning = false;
   const autoScan = async () => {
@@ -1365,13 +1390,7 @@ function renderEditor(root, id, app, route = {}) {
       scanAt = Date.now();
       if (!d || JSON.stringify(w) === before) return;
       setWs(w);
-      if (tab === 'content') {
-        const y = root.scrollTop;
-        const typing = document.activeElement?.id === 'ffilter';
-        drawTab();
-        if (root.scrollTop !== y) { root.style.scrollBehavior = 'auto'; root.scrollTop = y; root.style.scrollBehavior = ''; }
-        if (typing) root.querySelector('#ffilter')?.focus();
-      }
+      if (tab === 'content') redraw();
       paintBar();
     } catch {} finally { scanning = false; }
   };
@@ -1441,6 +1460,17 @@ function renderEditor(root, id, app, route = {}) {
       menu(pol, opts.map((p) => ({ label: POLICY[p].label, icon: p === f.policy ? 'check' : POLICY[p].icon, onClick: async () => {
         try { setWs((await call('admin:setPolicy', id, f.path, p)).workspace); drawTab(); paintBar(); } catch (er) { toastError(er); }
       } })));
+      return;
+    }
+    const tgl = e.target.closest('[data-toggle]');
+    if (tgl) {
+      const on = tgl.dataset.on === '1';
+      tgl.disabled = true;
+      tgl.classList.toggle('is-on', on);
+      try { setWs((await call('admin:toggleMod', id, tgl.dataset.toggle, on)).workspace); } catch (er) { toastError(er); }
+      if (only === 'off' && !ws().disabled?.length) only = '';
+      redraw();
+      paintBar();
       return;
     }
     const del = e.target.closest('[data-del]');
@@ -1520,7 +1550,6 @@ function renderEditor(root, id, app, route = {}) {
     if (act === 'test') {
       try {
         const tid = await busy(b, () => call('admin:testCopy', id));
-        toast('Instalando la copia de prueba: así la verá un jugador.', { kind: 'success' });
         await app.refreshInstances(true);
         app.go({ name: 'instance', id: tid });
       } catch (er) { toastError(er); }
@@ -1861,6 +1890,7 @@ function changesHtml(d, { compact = false } = {}) {
       else if (keys) detail = `${keys.length} ajuste(s) cambiado(s): elige arriba cuáles se suben`;
     }
     if (f.replaces) detail = `actualización: ${f.replaces.versionName || 'versión anterior'} → ${f.versionName || 'versión nueva'}`;
+    if (f.disabled) detail = 'apagado: no se borra, pero los jugadores dejarán de tenerlo';
     if (f.replacedBy) detail = `se cambia por la ${f.replacedBy.versionName || 'versión nueva'}`;
     const size = f.state === 'modified' && f.oldSize != null && f.oldSize !== f.size ? `<b>${bytes(f.oldSize)}</b> → ${bytes(f.size)}` : bytes(f.size || 0);
     const action = keys
@@ -2309,7 +2339,7 @@ async function publish(id, d, onDone) {
     pm.setLocked(false);
     pm.close();
     if (inst?.unchanged) toast('No había nada nuevo que publicar: los ajustes que no marcaste se quedan solo en tu PC.', { kind: 'info', timeout: 7000 });
-    else toast(`¡${inst?.name || 'Instancia'} publicada! (versión ${inst?.version}). Pruébala con «Copia de prueba».`, { kind: 'success', timeout: 7000 });
+    else toast(`¡${inst?.name || 'Instancia'} publicada! (versión ${inst?.version}). Pruébala con «Jugar una copia».`, { kind: 'success', timeout: 7000 });
     await onDone?.();
   } catch (e) {
     pm.setLocked(false);
