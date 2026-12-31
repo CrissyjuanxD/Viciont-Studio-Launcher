@@ -796,8 +796,8 @@ function start() {
   on('admin:storage', needAdmin((opts) => admin.storage({ fresh: opts?.fresh === true })));
   on('admin:cleanStorage', needAdmin(() => admin.cleanStorage()));
   on('admin:cleanLogs', needAdmin((days) => admin.cleanLogs(days)));
-  on('admin:saveChangelog', needAdmin(async (tag, body) => {
-    const edit = await changelog.edit(String(tag || ''), String(body || ''));
+  on('admin:saveChangelog', needAdmin(async (tag, body, hidden) => {
+    const edit = await changelog.edit(String(tag || ''), String(body || ''), hidden === true);
     await admin.saveChangelog(edit);
     return changelog.list({ fresh: true });
   }));

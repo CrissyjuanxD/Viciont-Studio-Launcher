@@ -4,18 +4,18 @@ import { esc, richLine } from './util.js';
 import { modal, toast, toastError, confirm, busy } from './ui.js';
 
 const SEEN = 'vsl-changelog-seen';
+const MAX = 10;
+const ADMIN_RE = /^administraci[oó]n\b/i;
 const RELEASES = 'https://github.com/CrissyjuanxD/Viciont-Studio-Launcher/releases';
 
 export function parseNotes(body) {
-  const head = [];
   const rows = [];
-  const tail = [];
   let last = null;
   for (const line of String(body || '').replace(/\r\n?/g, '\n').split('\n')) {
     const h = /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
-    if (tail.length || (h && /^descargar$/i.test(h[2]))) { tail.push(line); continue; }
+    if (h && /^descargar$/i.test(h[2])) break;
     if (!line.trim()) { last = null; continue; }
-    if (h && h[1].length === 1 && !rows.length) { head.push(line.trim()); continue; }
+    if (h && h[1].length === 1 && !rows.length) continue;
     if (h) { rows.push({ t: 'h', text: h[2], mark: h[1] }); last = null; continue; }
     const li = /^\s*[-*+]\s+(.*)$/.exec(line);
     if (li) { last = { t: 'li', text: li[1].trim() }; rows.push(last); continue; }
@@ -23,12 +23,12 @@ export function parseNotes(body) {
     last = { t: 'p', text: line.trim() };
     rows.push(last);
   }
-  return { head, rows, tail: tail.join('\n').trimEnd() };
+  return rows;
 }
 
-export function buildNotes({ head, rows, tail }) {
-  const out = [...head];
-  let prev = head.length ? 'head' : '';
+export function buildNotes(rows) {
+  const out = [];
+  let prev = '';
   for (const r of rows) {
     const text = r.text.replace(/\s*\n\s*/g, ' ').trim();
     if (!text) continue;
@@ -36,8 +36,15 @@ export function buildNotes({ head, rows, tail }) {
     out.push(r.t === 'h' ? `${r.mark || '##'} ${text}` : r.t === 'li' ? `- ${text}` : text);
     prev = r.t;
   }
-  if (tail) out.push(...(prev ? [''] : []), tail);
   return `${out.join('\n')}\n`;
+}
+
+export function forAudience(rows, admin) {
+  let only = false;
+  return rows.map((r) => {
+    if (r.t === 'h') only = ADMIN_RE.test(r.text);
+    return { ...r, admin: only };
+  }).filter((r) => admin || !r.admin);
 }
 
 const inline = (s) => {
@@ -46,16 +53,15 @@ const inline = (s) => {
   return html.replace(/\u0001(\d+)\u0001/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 };
 
-export function notesHtml(body) {
-  const { rows } = parseNotes(body);
+export function notesHtml(rows) {
   let html = '';
   let list = false;
   for (const r of rows) {
     if (list && r.t !== 'li') { html += '</ul>'; list = false; }
     if (r.t === 'li' && !list) { html += '<ul>'; list = true; }
-    html += r.t === 'h' ? `<h4>${inline(r.text)}</h4>` : r.t === 'li' ? `<li>${inline(r.text)}</li>` : `<p>${inline(r.text)}</p>`;
+    html += r.t === 'h' ? `<h4${r.admin ? ' class="is-admin"' : ''}>${r.admin ? icon('lock') : ''}${inline(r.text)}${r.admin ? '<small>Solo lo ve quien tiene acceso a administración</small>' : ''}</h4>` : r.t === 'li' ? `<li>${inline(r.text)}</li>` : `<p>${inline(r.text)}</p>`;
   }
-  return html + (list ? '</ul>' : '') || '<p class="muted">Sin notas de esta versión.</p>';
+  return html + (list ? '</ul>' : '');
 }
 
 const newer = (a, b) => {
@@ -74,13 +80,18 @@ export const changelogUnseen = () => {
   try { return localStorage.getItem(SEEN) !== state.info?.version; } catch { return false; }
 };
 
+const shownTo = (releases, admin) => releases
+  .map((r) => ({ ...r, rows: r.hidden ? [] : forAudience(parseNotes(r.body), admin) }))
+  .filter((r) => r.rows.some((x) => x.t !== 'h'))
+  .slice(0, MAX);
+
 export function openChangelog() {
   try { localStorage.setItem(SEEN, state.info?.version || ''); } catch {}
   const m = modal({
     size: 'lg', className: 'modal--clog',
     html: `<div class="modal__body clog">
       <h2 class="modal__title">Changelog del <span class="grad-text">launcher</span></h2>
-      <p class="modal__text">Lo que ha cambiado en las últimas 10 versiones.</p>
+      <p class="modal__text">Lo que ha cambiado en las últimas versiones.</p>
       <div class="clog__list"><div class="vh__loading"><span class="spin"></span>Cargando…</div></div>
     </div>`,
   });
@@ -88,9 +99,9 @@ export function openChangelog() {
   const load = async () => {
     try {
       const r = await call('app:changelog');
-      box.innerHTML = `${r.stale ? `<div class="banner-note">${icon('alert')}<span>Sin conexión con GitHub: puede faltar algo reciente.</span></div>` : ''}${r.releases.map((v) => `
-        <section class="clog__ver"><header><h3>${esc(v.version)}</h3>${tagOf(v.version)}<time>${esc(dateOf(v.at))}</time></header><div class="rich clog__notes">${notesHtml(v.body)}</div></section>`).join('')}
-        <p class="clog__more"><a href="${RELEASES}" target="_blank" rel="noopener noreferrer">Ver todas las versiones en GitHub</a></p>`;
+      box.innerHTML = `${r.stale ? `<div class="banner-note">${icon('alert')}<span>Sin conexión con GitHub: puede faltar algo reciente.</span></div>` : ''}${shownTo(r.releases, Boolean(state.admin?.unlocked)).map((v) => `
+        <section class="clog__ver"><header><h3>${esc(v.version)}</h3>${tagOf(v.version)}<time>${esc(dateOf(v.at))}</time></header><div class="rich clog__notes">${notesHtml(v.rows)}</div></section>`).join('')}
+        <p class="clog__more"><a href="${RELEASES}" target="_blank" rel="noopener noreferrer">Ver el changelog completo en GitHub</a></p>`;
     } catch (e) {
       box.innerHTML = `<div class="form-error">${icon('alert')}<span>${esc(e.message)}</span></div><button class="btn btn--sm" type="button" data-retry>${icon('refresh')}Reintentar</button>`;
       box.querySelector('[data-retry]').addEventListener('click', load);
@@ -110,16 +121,23 @@ export function changelogEditor() {
     size: 'xl', className: 'modal--clog',
     html: `<div class="modal__body clog">
       <h2 class="modal__title">Editar el <span class="grad-text">changelog</span></h2>
-      <p class="modal__text">Quita, cambia o añade líneas. Al guardar se ve en el launcher al momento y, en un rato, también en GitHub.</p>
-      <div class="clog__edit"><div class="vh__loading"><span class="spin"></span>Leyendo las versiones de GitHub…</div></div>
+      <p class="modal__text">Quita, cambia o añade líneas. Al guardar se ve en el launcher al momento. Las notas de GitHub no cambian.</p>
+      <div class="clog__edit"><div class="vh__loading"><span class="spin"></span>Leyendo las versiones…</div></div>
     </div>`,
   });
   const box = m.content.querySelector('.clog__edit');
-  const bodyOf = (t) => releases.find((r) => r.tag === t)?.body || '';
-  const saved = (t) => buildNotes(parseNotes(bodyOf(t)));
-  const dirty = (t) => drafts.has(t) && buildNotes(drafts.get(t)) !== saved(t);
+  const read = (t) => {
+    const r = releases.find((x) => x.tag === t);
+    return { hidden: Boolean(r?.hidden), rows: parseNotes(r?.body) };
+  };
+  const key = (d) => (d.hidden ? 'oculta' : buildNotes(d.rows));
+  const dirty = (t) => drafts.has(t) && key(drafts.get(t)) !== key(read(t));
+  const setReleases = (all) => {
+    const last = shownTo(all, false).at(-1);
+    releases = last ? all.slice(0, all.findIndex((r) => r.tag === last.tag) + 1) : all.slice(0, MAX);
+  };
   const cur = () => {
-    if (!drafts.has(tag)) drafts.set(tag, parseNotes(bodyOf(tag)));
+    if (!drafts.has(tag)) drafts.set(tag, read(tag));
     return drafts.get(tag);
   };
 
@@ -140,6 +158,9 @@ export function changelogEditor() {
   const paintState = () => {
     box.querySelectorAll('[data-tag]').forEach((b) => b.classList.toggle('is-dirty', dirty(b.dataset.tag)));
     box.querySelector('[data-save]').disabled = !dirty(tag);
+    box.querySelector('.clog__pane').classList.toggle('is-off', cur().hidden);
+    const only = new Set(forAudience(cur().rows.map((r, i) => ({ ...r, i })), true).filter((r) => r.admin).map((r) => r.i));
+    box.querySelectorAll('.clog__row').forEach((el) => el.classList.toggle('is-admin', only.has(Number(el.dataset.i))));
   };
   const rowHtml = (r, i) => `<div class="clog__row clog__row--${r.t}" data-i="${i}">
       <button class="clog__kind" type="button" data-kind data-tip="${KINDS[r.t][1]}" data-tip-sub="Pulsa para cambiar el tipo">${KINDS[r.t][0]}</button>
@@ -160,11 +181,12 @@ export function changelogEditor() {
   };
   const paint = () => {
     box.innerHTML = `
-      <nav class="clog__tags">${releases.map((r) => `<button type="button" class="${r.tag === tag ? 'is-active' : ''}" data-tag="${esc(r.tag)}"><b>${esc(r.version)}</b><small>${esc(dateOf(r.at))}</small></button>`).join('')}</nav>
+      <nav class="clog__tags">${releases.map((r) => `<button type="button" class="${r.tag === tag ? 'is-active' : ''}" data-tag="${esc(r.tag)}"><b>${esc(r.version)}</b><small>${r.hidden ? 'Oculta' : esc(dateOf(r.at))}</small></button>`).join('')}</nav>
       <div class="clog__pane">
+        <label class="switch"><input type="checkbox" data-show ${cur().hidden ? '' : 'checked'}><span>Mostrar la ${esc(tag.slice(1))} en el launcher</span></label>
         <div class="clog__rows"></div>
-        <div class="field__row"><button class="btn btn--sm" type="button" data-add="li">${icon('plus')}Añadir línea</button><button class="btn btn--sm btn--ghost" type="button" data-add="h">${icon('plus')}Añadir título</button></div>
-        <p class="field__hint">Admite **negrita**, [rosa]texto rosa[/rosa] y enlaces. Con Enter añades otra línea debajo.${cur().tail ? ' El apartado «Descargar» de GitHub se conserva y no sale en el launcher.' : ''}</p>
+        <div class="field__row"><button class="btn btn--sm" type="button" data-add="li">${icon('plus')}Añadir línea</button><button class="btn btn--sm btn--ghost" type="button" data-add="h">${icon('plus')}Añadir título</button><button class="btn btn--sm btn--ghost" type="button" data-add="admin">${icon('lock')}Añadir apartado de administración</button></div>
+        <p class="field__hint">Admite **negrita**, [rosa]texto rosa[/rosa] y enlaces. Con Enter añades otra línea debajo. Lo que va debajo del título «Administración» (en amarillo) solo lo ve quien tiene acceso a administración.</p>
         <div class="modal__actions"><button class="btn btn--primary" type="button" data-save>${icon('check')}Guardar la ${esc(tag.slice(1))}</button></div>
       </div>`;
     hydrateIcons(box);
@@ -173,9 +195,14 @@ export function changelogEditor() {
 
   box.addEventListener('input', (e) => {
     const row = e.target.closest('[data-i]');
-    if (!row) return;
+    if (!row || e.target.tagName !== 'TEXTAREA') return;
     cur().rows[Number(row.dataset.i)].text = e.target.value;
     fit(e.target);
+    paintState();
+  });
+  box.addEventListener('change', (e) => {
+    if (!('show' in e.target.dataset)) return;
+    cur().hidden = !e.target.checked;
     paintState();
   });
   box.addEventListener('keydown', (e) => {
@@ -194,13 +221,20 @@ export function changelogEditor() {
     const i = Number(b.closest('[data-i]')?.dataset.i);
     if ('drop' in b.dataset) { rows.splice(i, 1); paintRows(); return; }
     if ('kind' in b.dataset) { rows[i].t = { li: 'h', h: 'p', p: 'li' }[rows[i].t]; paintRows(i); return; }
+    if (b.dataset.add === 'admin') {
+      if (!rows.some((r) => r.t === 'h' && ADMIN_RE.test(r.text))) rows.push({ t: 'h', text: 'Administración' });
+      rows.push({ t: 'li', text: '' });
+      paintRows(rows.length - 1);
+      return;
+    }
     if (b.dataset.add) { rows.push({ t: b.dataset.add, text: '' }); paintRows(rows.length - 1); return; }
     if ('save' in b.dataset) {
-      if (!rows.some((r) => r.text.trim())) { toast('Deja al menos una línea.', { kind: 'error' }); return; }
+      const { hidden } = cur();
+      if (!hidden && !rows.some((r) => r.text.trim())) { toast('Deja al menos una línea, o quita la marca de mostrarla.', { kind: 'error' }); return; }
       m.setLocked(true);
       try {
-        const r = await busy(b, () => call('admin:saveChangelog', tag, buildNotes(cur())), 'Guardando…');
-        releases = r.releases;
+        const r = await busy(b, () => call('admin:saveChangelog', tag, buildNotes(rows), hidden), 'Guardando…');
+        setReleases(r.releases);
         drafts.delete(tag);
         toast(`Changelog de la ${tag.slice(1)} guardado.`, { kind: 'success' });
         paint();
@@ -210,7 +244,7 @@ export function changelogEditor() {
 
   call('app:changelog', { fresh: true }).then((r) => {
     if (!m.el.isConnected) return;
-    releases = r.releases;
+    setReleases(r.releases);
     tag = releases[0].tag;
     paint();
   }).catch((e) => {

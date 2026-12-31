@@ -982,54 +982,61 @@ test('se retira la fuente de capas de Cosmetica sin tocar las demás ni reescrib
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).loadlist, [mojang]);
 });
 
-test('el changelog junta GitHub con las correcciones y respeta lo que se cambie directamente en GitHub', async (t) => {
+test('el changelog usa los textos del launcher, si no hay los de GitHub, y encima las correcciones', async (t) => {
   const gh = Array.from({ length: 14 }, (_, i) => ({ tag_name: `v1.5.${i}`, published_at: '2026-12-01T00:00:00Z', body: `nota ${i}\r\n` }));
   gh.push({ tag_name: 'v1.6.0', draft: true, body: 'borrador' }, { tag_name: 'prueba', body: 'x' });
-  const f = { edits: [], down: false, sent: [] };
-  const { Changelog, hashBody } = load('src/main/services/changelog.js', {
-    '../util/net': { request: async (url, o) => {
+  const f = { edits: [], down: false, sent: [], md: 'Texto de ayuda\n\n# 1.5.13\n\n- Pública\n\n# 1.5.12\n\n# 1.5.11\n- Otra\n' };
+  const net = {
+    request: async (url, o) => {
       f.sent.push(o.headers['If-None-Match'] || null);
       if (f.down) throw new Error('sin red');
       return o.headers['If-None-Match'] && f.same ? { status: 304 } : { status: 200, data: gh, headers: new Headers({ etag: 'W/"1"' }) };
-    } },
-  });
+    },
+    getText: async () => { if (f.down) throw new Error('sin red'); return f.md; },
+  };
+  const { Changelog, hashBody } = load('src/main/services/changelog.js', { '../util/net': net });
   const file = path.join(temp(t), 'changelog.json');
+  fs.writeFileSync(file, JSON.stringify({ at: Date.now(), etag: 'viejo', releases: [{ tag: 'v1.0.0', at: 0, body: 'x' }], edits: [] }));
   const make = () => new Changelog({ log, file, backend: { configured: () => true, call: async () => ({ edits: f.edits }) } });
   const c = make();
-  let r = await c.list();
-  assert.deepEqual(r.releases.map((x) => x.version), ['1.5.13', '1.5.12', '1.5.11', '1.5.10', '1.5.9', '1.5.8', '1.5.7', '1.5.6', '1.5.5', '1.5.4']);
-  assert.equal(r.releases[0].body, 'nota 13');
-  const e = await c.edit('v1.5.13', 'corregida\r\n');
-  assert.deepEqual(e, { tag: 'v1.5.13', body: 'corregida', base: hashBody('nota 13') });
-  f.edits = [{ tag: e.tag, body: e.body, bases: [e.base], at: 1 }];
+  const top = async () => (await c.list({ fresh: true })).releases.slice(0, 4).map((x) => [x.version, x.hidden, x.body]);
+  assert.deepEqual(await top(), [['1.5.13', false, '- Pública'], ['1.5.12', true, 'nota 12'], ['1.5.11', false, '- Otra'], ['1.5.10', false, 'nota 10']]);
+  assert.equal(f.sent[0], null);
+  const save = async (...a) => { const e = await c.edit(...a); f.edits = [{ tag: e.tag, body: e.body, bases: [e.base], at: 1 }]; return e; };
+  assert.deepEqual(await save('v1.5.13', 'corregida\r\n', false), { tag: 'v1.5.13', body: 'corregida', base: hashBody('- Pública') });
   f.same = true;
-  r = await c.list({ fresh: true });
-  assert.equal(r.releases[0].body, 'corregida');
+  assert.deepEqual((await top())[0], ['1.5.13', false, 'corregida']);
   assert.equal(f.sent.at(-1), 'W/"1"');
-  gh[13].body = 'cambiada en GitHub';
-  f.same = false;
-  assert.equal((await c.list({ fresh: true })).releases[0].body, 'cambiada en GitHub');
+  await save('v1.5.13', '', true);
+  assert.deepEqual((await top())[0], ['1.5.13', true, '- Pública']);
+  await save('v1.5.12', '- Vuelve', false);
+  assert.deepEqual((await top())[1], ['1.5.12', false, '- Vuelve']);
+  f.md = f.md.replace('# 1.5.12\n', '# 1.5.12\n\n- Nueva en el repositorio\n');
+  assert.deepEqual((await top())[1], ['1.5.12', false, '- Nueva en el repositorio']);
   f.down = true;
-  r = await make().list({ fresh: true });
-  assert.deepEqual([r.stale, r.releases.length], [true, 10]);
-  await assert.rejects(c.edit('v1.5.0', 'x'), /últimas 10/);
-  await assert.rejects(c.edit('v1.5.13', '  '), /vacío/);
+  const r = await make().list({ fresh: true });
+  assert.deepEqual([r.stale, r.releases.length, r.releases[0].body], [true, 14, '- Pública']);
+  await assert.rejects(c.edit('v1.4.0', 'x', false), /últimas/);
+  await assert.rejects(c.edit('v1.5.13', '  ', false), /vacío/);
 });
 
-test('las líneas del changelog se leen y se guardan sin perder el apartado de descargas', async () => {
-  const src = fs.readFileSync(path.join(root, 'src/renderer/js/changelog.js'), 'utf8').replace(/^import .*$/gm, '');
-  const { parseNotes, buildNotes } = await import(`data:text/javascript,${encodeURIComponent(src)}`);
-  const dir = path.join(root, 'docs/releases');
-  for (const n of fs.readdirSync(dir)) {
-    const body = fs.readFileSync(path.join(dir, n), 'utf8').replace(/\r\n/g, '\n');
-    const p = parseNotes(body);
-    const again = buildNotes(p);
-    assert.deepEqual(parseNotes(again), p, n);
-    assert.equal(again.replace(/\s+/g, ' ').trim(), body.replace(/\s+/g, ' ').trim(), n);
-  }
-  const p = parseNotes('# T 1.6.0\n\n## Mejoras\n\n- Una.\n- Dos\n  sigue.\n\nTexto.\n\n## Descargar\n\nEnlaces\n');
-  assert.deepEqual(p.rows.map((r) => [r.t, r.text]), [['h', 'Mejoras'], ['li', 'Una.'], ['li', 'Dos sigue.'], ['p', 'Texto.']]);
-  p.rows.splice(1, 1);
-  p.rows.push({ t: 'li', text: 'Nueva' }, { t: 'li', text: ' ' });
-  assert.equal(buildNotes(p), '# T 1.6.0\n\n## Mejoras\n\n- Dos sigue.\n\nTexto.\n\n- Nueva\n\n## Descargar\n\nEnlaces\n');
+test('los jugadores no ven lo de administración ni las versiones ocultas del changelog', async () => {
+  const src = fs.readFileSync(path.join(root, 'src/renderer/js/changelog.js'), 'utf8').replace(/^import .*$/gm, '').replace('const shownTo', 'export const shownTo');
+  const { parseNotes, buildNotes, forAudience, shownTo } = await import(`data:text/javascript,${encodeURIComponent(src)}`);
+  const { parseNotes: readFile, applyEdits } = load('src/main/services/changelog.js', {});
+  const rows = parseNotes('# T 1.6.0\n\n## Mejoras\n\n- Una.\n- Dos\n  sigue.\n\n## Administración\n\n- Secreta.\n\n## Arreglos\n\n- Tres.\n\n## Descargar\n\nEnlaces\n');
+  assert.equal(buildNotes(rows), '## Mejoras\n\n- Una.\n- Dos sigue.\n\n## Administración\n\n- Secreta.\n\n## Arreglos\n\n- Tres.\n');
+  assert.deepEqual(parseNotes(buildNotes(rows)), rows);
+  assert.deepEqual(forAudience(rows, false).map((r) => r.text), ['Mejoras', 'Una.', 'Dos sigue.', 'Arreglos', 'Tres.']);
+  assert.deepEqual(forAudience(rows, true).filter((r) => r.admin).map((r) => r.text), ['Administración', 'Secreta.']);
+
+  const notes = readFile(fs.readFileSync(path.join(root, 'remote/changelog.md'), 'utf8'));
+  const list = applyEdits(Object.keys(notes).map((tag) => ({ tag, at: 1, body: '- GitHub' })), [], notes);
+  const versions = (admin) => shownTo(list, admin).map((r) => r.version);
+  const text = JSON.stringify(shownTo(list, false).map((r) => r.rows));
+  for (const v of ['1.5.10', '1.5.11', '1.5.12', '1.5.13', '1.5.14']) assert.ok(!versions(true).includes(v), v);
+  assert.ok(versions(true).includes('1.5.6') && !versions(false).includes('1.5.6'));
+  assert.equal(versions(false).length, 10);
+  assert.doesNotMatch(text, /Administra|publicas|panel/);
+  assert.deepEqual(shownTo(list, false).find((r) => r.version === '1.5.15').rows.map((r) => r.text), ['Novedades', 'Se añadió una animación de apertura.']);
 });
