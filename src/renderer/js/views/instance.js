@@ -119,7 +119,7 @@ export function render(root, route, app) {
     const assigned = inst.options?.memory?.max || settingsMax;
     const rec = inst.memory?.recommended || 0;
     root.innerHTML = `
-      <section class="inst">
+      <section class="inst ${inst.test ? 'inst--copy' : ''}">
         <div class="inst__top">
           <div class="inst__chips">${topChips(inst)}</div>
           <div class="field__row">
